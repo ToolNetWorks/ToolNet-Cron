@@ -57,6 +57,25 @@ npm run db:migrate  # apply missing changes
 
 ## Deploy
 
+Every push to `main` runs `.github/workflows/deploy.yml`: it installs
+dependencies, typechecks, runs the tests and deploys with `wrangler deploy`.
+The workflow can also be started manually from the GitHub Actions tab.
+
+Required GitHub repository secrets:
+
+- `CLOUDFLARE_API_TOKEN` — scoped to Workers Scripts Write, Workers Scripts
+  Read and Account Settings Read for this account.
+- `CLOUDFLARE_ACCOUNT_ID`
+
+Schema migrations are not run by the deploy workflow. Apply them explicitly
+when the database schema changes:
+
+```bash
+npm run db:migrate
+```
+
+Manual deployment is still possible:
+
 ```bash
 npm run db:migrate
 npm run build
