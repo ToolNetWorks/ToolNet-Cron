@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070b14">
+  <meta name="description" content="ToolNet Cron — giám sát uptime và cron HTTP trên Cloudflare Workers.">
+  <title>ToolNet Cron — Uptime &amp; Cron Monitor</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23070b14'/%3E%3Cpath d='M14 34h9l5-14 9 28 5-14h8' fill='none' stroke='%233ddc97' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/assets/app.css?v=1.0.0">
+</head>
+<body>
+  <div class="noise" aria-hidden="true"></div>
+
+  <section class="auth" id="login-view">
+    <div class="auth-visual">
+      <div class="auth-brand">
+        <span class="logo-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="12" fill="url(#g1)"/><path d="M8 21h6l3-8 6 16 3-8h6" stroke="#06130e" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><defs><linearGradient id="g1" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#6ef0b8"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs></svg>
+        </span>
+        <span>ToolNet <strong>Cron</strong></span>
+      </div>
+      <div class="auth-copy">
+        <p class="eyebrow">Uptime monitoring · Cloudflare Workers</p>
+        <h1>API của bạn.<br><span>Luôn trong tầm kiểm soát.</span></h1>
+        <p class="auth-lead">Lên lịch ping, theo dõi uptime và nhận cảnh báo Telegram ngay khi API gặp sự cố. Không VPS, không server phải bảo trì.</p>
+        <ul class="feature-list">
+          <li><span class="feature-icon">◷</span><div><strong>Chu kỳ tùy chỉnh</strong><small>Từ 1 phút đến 24 giờ</small></div></li>
+          <li><span class="feature-icon">↯</span><div><strong>Cảnh báo tức thời</strong><small>Offline, phục hồi và bỏ lỡ lịch</small></div></li>
+          <li><span class="feature-icon">◈</span><div><strong>Lịch sử đầy đủ</strong><small>HTTP status, response time, lỗi</small></div></li>
+        </ul>
+      </div>
+      <div class="auth-orbit" aria-hidden="true">
+        <div class="orbit-core"><span class="pulse-dot"></span>API</div>
+        <span class="orbit-chip chip-a">200 OK</span>
+        <span class="orbit-chip chip-b">142ms</span>
+        <span class="orbit-chip chip-c">99.9%</span>
+      </div>
+      <p class="auth-foot">Serverless · D1 · Telegram · Mã nguồn TypeScript</p>
+    </div>
+
+    <div class="auth-panel">
+      <div class="auth-mobile-brand">
+        <span class="logo-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="12" fill="url(#g2)"/><path d="M8 21h6l3-8 6 16 3-8h6" stroke="#06130e" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><defs><linearGradient id="g2" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#6ef0b8"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs></svg>
+        </span>
+        <span>ToolNet <strong>Cron</strong></span>
+      </div>
+      <form class="login-card" id="login-form" novalidate>
+        <div class="login-heading">
+          <span class="secure-badge"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="4.5" y="8.5" width="11" height="8" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M7 8.5V6.8a3 3 0 0 1 6 0v1.7" stroke="currentColor" stroke-width="1.5"/></svg> Khu vực quản trị</span>
+          <h2>Đăng nhập</h2>
+          <p>Nhập <code>ADMIN_TOKEN</code> đã lưu trong Cloudflare Secrets.</p>
+        </div>
+        <label class="field">
+          <span class="field-label">Mã quản trị</span>
+          <div class="input-wrap">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M6.5 9V7.4a3.5 3.5 0 1 1 7 0V9" stroke="currentColor" stroke-width="1.5"/><rect x="4" y="9" width="12" height="8" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M10 12.5v1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <input id="login-token" name="token" type="password" placeholder="Nhập ADMIN_TOKEN" autocomplete="current-password" spellcheck="false" required>
+          </div>
+        </label>
+        <p class="form-error is-hidden" id="login-error" role="alert"></p>
+        <button class="btn btn-primary btn-block" id="login-submit" type="submit">
+          <span class="btn-label">Mở dashboard</span>
+          <span class="btn-spinner" aria-hidden="true"></span>
+        </button>
+        <p class="login-note">Phiên đăng nhập được ký HMAC và hết hạn sau 12 giờ. Token không được lưu trong trình duyệt.</p>
+      </form>
+      <div class="auth-meta">
+        <span><i class="dot dot-green"></i> Cloudflare Edge</span>
+        <span>v1.0.0</span>
+      </div>
+    </div>
+  </section>
+
+  <div class="app is-hidden" id="app">
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="/" aria-label="ToolNet Cron">
+          <span class="logo-mark small" aria-hidden="true">
+            <svg viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="12" fill="url(#g3)"/><path d="M8 21h6l3-8 6 16 3-8h6" stroke="#06130e" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><defs><linearGradient id="g3" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#6ef0b8"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs></svg>
+          </span>
+          <span>ToolNet <strong>Cron</strong></span>
+        </a>
+        <div class="topbar-center">
+          <div class="status-pill" id="scheduler-pill">
+            <span class="status-dot"></span>
+            <span id="scheduler-text">Đang kết nối…</span>
+          </div>
+          <div class="status-pill muted" id="telegram-pill">
+            <span class="telegram-mini">✈</span>
+            <span id="telegram-text">Telegram</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button class="icon-btn" id="refresh-btn" type="button" title="Làm mới" aria-label="Làm mới">
+            <svg viewBox="0 0 20 20" fill="none"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.7h-3.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="btn btn-ghost btn-sm hide-sm" id="telegram-test-btn" type="button">
+            <span aria-hidden="true">✈</span> Test Telegram
+          </button>
+          <button class="icon-btn" id="logout-btn" type="button" title="Đăng xuất" aria-label="Đăng xuất">
+            <svg viewBox="0 0 20 20" fill="none"><path d="M12.5 6.5 16 10l-3.5 3.5M16 10H7.5M9 4H5.5A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="page-head">
+        <div>
+          <p class="eyebrow">Tổng quan vận hành</p>
+          <h1>Trung tâm giám sát API</h1>
+          <p class="page-sub">Theo dõi mọi endpoint trong một nơi. Cảnh báo tự động qua Telegram khi có sự cố.</p>
+        </div>
+        <div class="page-actions">
+          <span class="last-sync" id="last-sync"></span>
+          <button class="btn btn-primary" id="new-job-btn" type="button">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            Tạo job mới
+          </button>
+        </div>
+      </section>
+
+      <section class="stats-grid" id="stats-grid" aria-label="Thống kê tổng quan">
+        <article class="stat-card skeleton-card"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-value"></span></article>
+        <article class="stat-card skeleton-card"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-value"></span></article>
+        <article class="stat-card skeleton-card"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-value"></span></article>
+        <article class="stat-card skeleton-card"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-value"></span></article>
+      </section>
+
+      <section class="panel jobs-panel">
+        <div class="jobs-head">
+          <div>
+            <h2>Danh sách job <span class="count-badge" id="job-count">0</span></h2>
+            <p id="jobs-caption">Đang tải dữ liệu…</p>
+          </div>
+          <div class="jobs-tools">
+            <label class="search-box">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.6"/><path d="m13.2 13.2 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+              <input type="search" id="search-input" placeholder="Tìm theo tên hoặc URL" aria-label="Tìm job">
+            </label>
+          </div>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Lọc job">
+          <button class="tab is-active" data-filter="all" role="tab" aria-selected="true" type="button">Tất cả</button>
+          <button class="tab" data-filter="active" role="tab" aria-selected="false" type="button">Hoạt động</button>
+          <button class="tab" data-filter="down" role="tab" aria-selected="false" type="button">Sự cố</button>
+          <button class="tab" data-filter="paused" role="tab" aria-selected="false" type="button">Tạm dừng</button>
+        </div>
+        <div class="jobs-grid" id="jobs-grid" aria-live="polite"></div>
+      </section>
+
+      <footer class="footer">
+        <span>ToolNet Cron v1.0.0</span>
+        <span>Cloudflare Workers · D1 · Cron <code>* * * * *</code></span>
+      </footer>
+    </main>
+  </div>
+
+  <div id="modal-root"></div>
+  <div class="toast-root" id="toast-root" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/assets/app.js?v=1.0.0" defer></script>
+</body>
+</html>

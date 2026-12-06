@@ -1,0 +1,30 @@
+name = "toolnet-cron"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# A single cron tick drives all jobs. Per-job intervals are stored in D1.
+[triggers]
+crons = ["* * * * *"]
+
+[placement]
+mode = "smart"
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "toolnet-cron-db"
+database_id = "08de6afe-4776-47d1-9187-69a1609a410f"
+
+[vars]
+APP_VERSION = "1.0.0"
+DISPLAY_TIMEZONE = "Asia/Ho_Chi_Minh"
+
+# Dashboard assets are imported as text and served by the Worker itself.
+# This avoids a separate Pages project or assets binding.
+[[rules]]
+type = "Text"
+globs = ["../../public/*.css", "../../public/*.js", "../../public/*.svg"]
+fallthrough = true

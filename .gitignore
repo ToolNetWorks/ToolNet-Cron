@@ -1,0 +1,14 @@
+# Secrets and local Cloudflare state
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+.wrangler/
+dist/
+coverage/
+node_modules/
+
+# Logs and OS files
+*.log
+.DS_Store
