@@ -7,7 +7,7 @@
   <meta name="description" content="ToolNet Cron — giám sát uptime và cron HTTP trên Cloudflare Workers.">
   <title>ToolNet Cron — Uptime &amp; Cron Monitor</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23070b14'/%3E%3Cpath d='M14 34h9l5-14 9 28 5-14h8' fill='none' stroke='%233ddc97' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/assets/app.css?v=1.1.0">
+  <link rel="stylesheet" href="/assets/app.css?v=1.2.0">
 </head>
 <body>
   <div class="noise" aria-hidden="true"></div>
@@ -68,7 +68,7 @@
       </form>
       <div class="auth-meta">
         <span><i class="dot dot-green"></i> Cloudflare Edge</span>
-        <span>v1.1.0</span>
+        <span>v1.2.0</span>
       </div>
     </div>
   </section>
@@ -106,53 +106,163 @@
       </div>
     </header>
 
+    <nav class="main-nav container" id="main-nav" aria-label="Quản trị">
+      <button class="nav-item is-active" type="button" data-view="dashboard">Dashboard</button>
+      <button class="nav-item" type="button" data-view="cron">Cron Jobs</button>
+      <button class="nav-item" type="button" data-view="history">Execution History</button>
+      <button class="nav-item" type="button" data-view="statistics">Statistics</button>
+      <button class="nav-item" type="button" data-view="resources">Resource Usage</button>
+      <button class="nav-item" type="button" data-view="notifications">Notifications</button>
+      <button class="nav-item" type="button" data-view="backup">Backup &amp; Restore</button>
+      <button class="nav-item" type="button" data-view="settings">Settings</button>
+    </nav>
+
     <main class="container">
-      <section class="page-head">
-        <div>
-          <p class="eyebrow">Tổng quan vận hành</p>
-          <h1>Trung tâm giám sát API</h1>
-          <p class="page-sub">Theo dõi mọi endpoint trong một nơi. Cảnh báo tự động qua Telegram khi có sự cố.</p>
-        </div>
-        <div class="page-actions">
-          <span class="last-sync" id="last-sync"></span>
-          <button class="btn btn-primary" id="new-job-btn" type="button">
-            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            Tạo job mới
-          </button>
-        </div>
-      </section>
-
-      <section class="stats-grid" id="stats-grid" aria-label="Thống kê tổng quan">
-        <article class="stat-card skeleton-card"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-value"></span></article>
-        <article class="stat-card skeleton-card"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-value"></span></article>
-        <article class="stat-card skeleton-card"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-value"></span></article>
-        <article class="stat-card skeleton-card"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-value"></span></article>
-      </section>
-
-      <section class="panel jobs-panel">
-        <div class="jobs-head">
+      <section class="view" data-view-panel="dashboard">
+        <section class="page-head">
           <div>
-            <h2>Danh sách job <span class="count-badge" id="job-count">0</span></h2>
-            <p id="jobs-caption">Đang tải dữ liệu…</p>
+            <p class="eyebrow">Tổng quan vận hành</p>
+            <h1>Trung tâm giám sát API</h1>
+            <p class="page-sub">Theo dõi mọi endpoint trong một nơi. Cảnh báo tự động qua Telegram khi có sự cố.</p>
           </div>
-          <div class="jobs-tools">
-            <label class="search-box">
-              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.6"/><path d="m13.2 13.2 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-              <input type="search" id="search-input" placeholder="Tìm theo tên hoặc URL" aria-label="Tìm job">
-            </label>
+          <div class="page-actions">
+            <span class="last-sync" id="last-sync"></span>
+            <button class="btn btn-primary" id="new-job-btn" type="button">Tạo job mới</button>
           </div>
-        </div>
-        <div class="tabs" role="tablist" aria-label="Lọc job">
-          <button class="tab is-active" data-filter="all" role="tab" aria-selected="true" type="button">Tất cả</button>
-          <button class="tab" data-filter="active" role="tab" aria-selected="false" type="button">Hoạt động</button>
-          <button class="tab" data-filter="down" role="tab" aria-selected="false" type="button">Sự cố</button>
-          <button class="tab" data-filter="paused" role="tab" aria-selected="false" type="button">Tạm dừng</button>
-        </div>
-        <div class="jobs-grid" id="jobs-grid" aria-live="polite"></div>
+        </section>
+        <section class="stats-grid" id="stats-grid" aria-label="Thống kê tổng quan">
+          <article class="stat-card skeleton-card"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-value"></span></article>
+          <article class="stat-card skeleton-card"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-value"></span></article>
+          <article class="stat-card skeleton-card"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-value"></span></article>
+          <article class="stat-card skeleton-card"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-value"></span></article>
+        </section>
+        <section class="panel dashboard-note">
+          <h2>Điều hướng nhanh</h2>
+          <p>Xem Cron Jobs để quản lý lịch chạy, Statistics để xem uptime và response time, Resource Usage để theo dõi quota Cloudflare.</p>
+        </section>
+      </section>
+
+      <section class="view is-hidden" data-view-panel="cron">
+        <section class="page-head">
+          <div>
+            <p class="eyebrow">Cron Jobs</p>
+            <h1>Danh sách Job</h1>
+            <p class="page-sub">Cấu hình request, lịch chạy và cảnh báo riêng cho từng Job.</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-primary" id="new-job-btn-cron" type="button">Tạo job mới</button>
+          </div>
+        </section>
+        <section class="panel jobs-panel">
+          <div class="jobs-head">
+            <div>
+              <h2>Danh sách job <span class="count-badge" id="job-count">0</span></h2>
+              <p id="jobs-caption">Đang tải dữ liệu…</p>
+            </div>
+            <div class="jobs-tools">
+              <label class="search-box">
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.6"/><path d="m13.2 13.2 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                <input type="search" id="search-input" placeholder="Tìm theo tên hoặc URL" aria-label="Tìm job">
+              </label>
+            </div>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Lọc job">
+            <button class="tab is-active" data-filter="all" role="tab" aria-selected="true" type="button">Tất cả</button>
+            <button class="tab" data-filter="active" role="tab" aria-selected="false" type="button">Hoạt động</button>
+            <button class="tab" data-filter="down" role="tab" aria-selected="false" type="button">Sự cố</button>
+            <button class="tab" data-filter="paused" role="tab" aria-selected="false" type="button">Tạm dừng</button>
+          </div>
+          <div class="jobs-grid" id="jobs-grid" aria-live="polite"></div>
+        </section>
+      </section>
+
+      <section class="view is-hidden" data-view-panel="history">
+        <section class="page-head">
+          <div><p class="eyebrow">Execution History</p><h1>Lịch sử thực thi</h1><p class="page-sub">Lọc theo thời gian, trạng thái và tên Job.</p></div>
+        </section>
+        <section class="panel">
+          <div class="filters-row">
+            <label class="field"><span class="field-label">Job</span><select class="select" id="history-job"><option value="">Tất cả Job</option></select></label>
+            <label class="field"><span class="field-label">Tên job</span><input class="input" id="history-q" type="search" placeholder="Tìm theo tên…"></label>
+            <label class="field"><span class="field-label">Trạng thái</span><select class="select" id="history-status"><option value="all">Tất cả</option><option value="success">Thành công</option><option value="failure">Thất bại</option></select></label>
+            <label class="field"><span class="field-label">Từ ngày</span><input class="input" id="history-from" type="datetime-local"></label>
+            <label class="field"><span class="field-label">Đến ngày</span><input class="input" id="history-to" type="datetime-local"></label>
+            <button class="btn btn-primary btn-sm" id="history-refresh" type="button">Lọc</button>
+          </div>
+          <div id="history-container" class="table-wrap"></div>
+        </section>
+      </section>
+
+      <section class="view is-hidden" data-view-panel="statistics">
+        <section class="page-head">
+          <div><p class="eyebrow">Statistics</p><h1>Uptime &amp; hiệu năng</h1><p class="page-sub">Tỷ lệ request thành công khác với uptime theo thời gian.</p></div>
+          <div class="segmented" id="stats-range">
+            <button class="chip is-active" data-range="24h" type="button">24 giờ</button>
+            <button class="chip" data-range="7d" type="button">7 ngày</button>
+            <button class="chip" data-range="30d" type="button">30 ngày</button>
+          </div>
+        </section>
+        <section class="stats-grid" id="stats-summary"></section>
+        <section class="panel chart-panel">
+          <h2>Uptime theo thời gian</h2>
+          <canvas id="uptime-chart" height="180"></canvas>
+        </section>
+        <section class="panel chart-panel">
+          <h2>Response time</h2>
+          <canvas id="response-chart" height="180"></canvas>
+        </section>
+        <section class="grid-2">
+          <div class="panel"><h2>HTTP Status</h2><div id="status-stats" class="status-stats"></div></div>
+          <div class="panel"><h2>Sự cố gần đây</h2><div id="incident-list" class="incident-list"></div></div>
+        </section>
+      </section>
+
+      <section class="view is-hidden" data-view-panel="resources">
+        <section class="page-head">
+          <div><p class="eyebrow">Resource Usage</p><h1>Cloudflare Quota</h1><p class="page-sub">Số liệu Cloudflare thực tế và ước tính nội bộ được tách riêng.</p></div>
+          <button class="btn btn-ghost btn-sm" id="resources-refresh" type="button">Làm mới</button>
+        </section>
+        <p class="advanced-note" id="resources-note">Đang tải…</p>
+        <section class="stats-grid" id="resource-cards"></section>
+        <section class="panel"><h2>Quota thực tế</h2><div id="quota-table" class="table-wrap"></div></section>
+        <section class="panel"><h2>Ước tính nội bộ</h2><div id="resource-internal" class="table-wrap"></div></section>
+      </section>
+
+      <section class="view is-hidden" data-view-panel="notifications">
+        <section class="page-head">
+          <div><p class="eyebrow">Notifications</p><h1>Telegram &amp; cảnh báo</h1><p class="page-sub">Cấu hình chi tiết nằm trong tab Notifications của từng Job.</p></div>
+          <button class="btn btn-ghost btn-sm" id="telegram-test-btn-view" type="button">Test Telegram</button>
+        </section>
+        <section class="panel">
+          <div class="notification-grid" id="notification-summary"></div>
+        </section>
+      </section>
+
+      <section class="view is-hidden" data-view-panel="backup">
+        <section class="page-head">
+          <div><p class="eyebrow">Backup &amp; Restore</p><h1>Import / Export</h1><p class="page-sub">Mặc định không xuất token/password plaintext. Backup mã hóa dùng AES-256-GCM.</p></div>
+        </section>
+        <section class="panel">
+          <div class="backup-actions">
+            <button class="btn btn-ghost btn-sm" id="export-safe" type="button">Export JSON an toàn</button>
+            <button class="btn btn-ghost btn-sm" id="export-encrypted" type="button">Export encrypted backup</button>
+          </div>
+          <label class="field"><span class="field-label">Import JSON / backup</span><textarea class="textarea" id="import-text" placeholder="Dán JSON export hoặc backup vào đây…"></textarea></label>
+          <div class="backup-actions">
+            <button class="btn btn-ghost btn-sm" id="import-preview" type="button">Preview &amp; kiểm tra</button>
+            <button class="btn btn-primary btn-sm" id="import-apply" type="button" disabled>Import</button>
+          </div>
+          <div id="import-result"></div>
+        </section>
+      </section>
+
+      <section class="view is-hidden" data-view-panel="settings">
+        <section class="page-head"><div><p class="eyebrow">Settings</p><h1>Cấu hình hệ thống</h1><p class="page-sub">Thông tin phiên bản, giới hạn và bảo mật.</p></div></section>
+        <section class="panel" id="settings-content"></section>
       </section>
 
       <footer class="footer">
-        <span>ToolNet Cron v1.1.0</span>
+        <span>ToolNet Cron v1.2.0</span>
         <span>Cloudflare Workers · D1 · Cron <code>* * * * *</code></span>
       </footer>
     </main>
@@ -161,6 +271,6 @@
   <div id="modal-root"></div>
   <div class="toast-root" id="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="/assets/app.js?v=1.1.0" defer></script>
+  <script src="/assets/app.js?v=1.2.0" defer></script>
 </body>
 </html>

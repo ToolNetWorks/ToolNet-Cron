@@ -13,6 +13,10 @@
     loading: false,
     lastLoadedAt: 0,
     modal: null,
+    view: "dashboard",
+    statsRange: "24h",
+    limits: null,
+    importPayload: null,
   };
 
   var $ = function (selector, root) {
@@ -108,6 +112,20 @@
     } catch (error) {
       return new Date(epochMs).toISOString();
     }
+  }
+
+  function toDateTimeLocal(epochMs) {
+    if (!epochMs) return "";
+    var date = new Date(epochMs);
+    var pad = function (value) { return String(value).padStart(2, "0"); };
+    return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate()) +
+      "T" + pad(date.getHours()) + ":" + pad(date.getMinutes());
+  }
+
+  function parseDateTimeLocal(value) {
+    if (!value) return null;
+    var time = new Date(value).getTime();
+    return Number.isFinite(time) ? time : null;
   }
 
   function formatDurationShort(ms) {
@@ -252,6 +270,7 @@
       state.summary = data.summary || {};
       state.scheduler = data.scheduler || { active: false, last_tick: null };
       state.telegramConfigured = Boolean(data.telegram_configured);
+      state.limits = data.limits || state.limits;
       state.lastLoadedAt = Date.now();
       renderStats();
       renderScheduler();
@@ -644,6 +663,26 @@
     var notifications = job ? job.notifications_enabled : true;
     var successOnRedirect = job ? job.success_on_redirect : true;
     var retryUnsafe = job ? job.retry_unsafe_methods : false;
+    var scheduleMode = job ? job.schedule_mode || "interval" : "interval";
+    var scheduleConfig = job && job.schedule_config ? job.schedule_config : {};
+    var scheduleStart = job ? job.schedule_start_at : null;
+    var scheduleEnd = job ? job.schedule_end_at : null;
+    var jitter = job ? job.jitter_seconds || 0 : 0;
+    var successCodes = job ? job.success_status_codes || "" : "";
+    var captureHeaders = job ? Boolean(job.capture_response_headers) : false;
+    var captureBody = job ? Boolean(job.capture_response_body) : false;
+    var bodyLimit = job ? job.response_body_limit || 0 : 0;
+    var notifyOffline = job ? job.notify_offline !== false : true;
+    var notifyRecovery = job ? job.notify_recovery !== false : true;
+    var notifyAuth = job ? job.notify_auth !== false : true;
+    var notifyTimeout = job ? job.notify_timeout !== false : true;
+    var notifySlow = job ? job.notify_slow === true : false;
+    var notifyLifecycle = job ? job.notify_lifecycle !== false : true;
+    var notifyMissed = job ? job.notify_missed !== false : true;
+    var failureThreshold = job ? job.failure_threshold || 3 : 3;
+    var repeatAlert = job ? job.repeat_alert_minutes || 0 : 0;
+    var slowThreshold = job ? job.slow_threshold_ms || 5000 : 5000;
+    var weekdaysValue = Array.isArray(scheduleConfig.weekdays) ? scheduleConfig.weekdays.join(",") : "1,3,5";
     var authHeader = findHeaderName(headers, "Authorization");
     var authMode = basic ? "basic" : "none";
     if (!basic && authHeader) {
@@ -683,8 +722,8 @@
                   return '<option value="' + value + '"' + (method === value ? " selected" : "") + ">" + value + "</option>";
                 }).join("") +
               "</select></label>" +
-              '<label class="field"><span class="field-label">Chu kỳ (phút)</span><input class="input" id="job-interval" type="number" min="1" max="1440" step="1" value="' + esc(interval) + '" required></label>' +
-              '<div class="chips span-2">' +
+              '<label class="field" id="job-interval-field"><span class="field-label">Chu kỳ (phút)</span><input class="input" id="job-interval" type="number" min="1" max="1440" step="1" value="' + esc(interval) + '" required></label>' +
+              '<div class="chips span-2" id="job-interval-chips">' +
                 [1, 5, 10, 15, 30, 60, 360, 1440].map(function (value) {
                   return '<button class="chip" type="button" data-interval="' + value + '">' + (value < 60 ? value + " phút" : value === 60 ? "1 giờ" : value === 360 ? "6 giờ" : value === 1440 ? "24 giờ" : value + " phút") + "</button>";
                 }).join("") +
@@ -694,16 +733,49 @@
                   return '<option value="' + esc(zone) + '"' + (timezone === zone ? " selected" : "") + ">" + esc(zone) + "</option>";
                 }).join("") +
               "</select><span class=\"field-hint\">Mặc định Asia/Ho_Chi_Minh.</span></label>" +
+              '<div class="form-section span-2">' +
+                '<div class="section-label">' + iconClock() + " Lịch chạy nâng cao</div>" +
+                '<div class="form-grid">' +
+                  '<label class="field"><span class="field-label">Chế độ</span><select class="select" id="job-schedule-mode">' +
+                    [["interval", "Khoảng thời gian"], ["daily", "Hàng ngày"], ["weekly", "Hàng tuần"], ["monthly", "Hàng tháng"], ["cron", "Cron expression"]].map(function (pair) {
+                      return '<option value="' + pair[0] + '"' + (scheduleMode === pair[0] ? " selected" : "") + ">" + pair[1] + "</option>";
+                    }).join("") +
+                  "</select></label>" +
+                  '<label class="field is-hidden" id="job-schedule-time-field"><span class="field-label">Giờ chạy</span><input class="input" id="job-schedule-time" type="time" value="' + esc(scheduleConfig.time || "09:00") + '"></label>' +
+                  '<label class="field is-hidden" id="job-schedule-weekdays-field"><span class="field-label">Thứ (0=CN … 6=T7)</span><input class="input" id="job-schedule-weekdays" placeholder="1,3,5" value="' + esc(weekdaysValue) + '"><span class="field-hint">Nhập các số cách nhau bằng dấu phẩy.</span></label>' +
+                  '<label class="field is-hidden" id="job-schedule-dom-field"><span class="field-label">Ngày trong tháng</span><input class="input" id="job-schedule-dom" type="number" min="1" max="31" value="' + esc(scheduleConfig.dayOfMonth || 1) + '"></label>' +
+                  '<label class="field is-hidden" id="job-schedule-cron-field"><span class="field-label">Cron (5 trường)</span><input class="input" id="job-schedule-cron" placeholder="0 9 * * 1-5" value="' + esc(scheduleConfig.cron || "") + '"><span class="field-hint">Phút giờ ngày tháng thứ.</span></label>' +
+                  '<label class="field"><span class="field-label">Bắt đầu (tùy chọn)</span><input class="input" id="job-schedule-start" type="datetime-local" value="' + esc(toDateTimeLocal(scheduleStart)) + '"></label>' +
+                  '<label class="field"><span class="field-label">Kết thúc (tùy chọn)</span><input class="input" id="job-schedule-end" type="datetime-local" value="' + esc(toDateTimeLocal(scheduleEnd)) + '"></label>' +
+                  '<label class="field"><span class="field-label">Jitter (giây)</span><input class="input" id="job-jitter" type="number" min="0" max="300" value="' + esc(jitter) + '"><span class="field-hint">Tự phân tán để tránh trùng phút.</span></label>' +
+                "</div>" +
+                '<div class="test-bar"><button class="btn btn-ghost btn-sm" type="button" id="job-preview-schedule">Xem 5 lần chạy kế tiếp</button></div>' +
+                '<div class="advanced-note" id="job-next-runs">Chưa tính lịch chạy.</div>' +
+              "</div>" +
               '<div class="switch-row"><div class="switch-copy"><strong>Bật job ngay</strong><span>Đưa job vào lịch ping tự động.</span></div><label class="switch"><input type="checkbox" id="job-enabled"' + (enabled ? " checked" : "") + '><span class="switch-track"></span></label></div>' +
             "</div>" +
           "</div>" +
           '<div class="editor-panel is-hidden" data-editor-panel="notifications">' +
-            '<div class="switch-row"><div class="switch-copy"><strong>Gửi cảnh báo Telegram</strong><span>Offline, phục hồi và bỏ lỡ lịch cho job này.</span></div><label class="switch"><input type="checkbox" id="job-notifications"' + (notifications ? " checked" : "") + '><span class="switch-track"></span></label></div>' +
+            '<div class="switch-row"><div class="switch-copy"><strong>Gửi cảnh báo Telegram</strong><span>Bật/tắt toàn bộ cảnh báo cho job này.</span></div><label class="switch"><input type="checkbox" id="job-notifications"' + (notifications ? " checked" : "") + '><span class="switch-track"></span></label></div>' +
+            '<div class="form-grid" style="margin-top:14px">' +
+              '<div class="span-2 option-list">' +
+                '<label class="check-row"><input type="checkbox" id="job-notify-offline"' + (notifyOffline ? " checked" : "") + '><span><strong>Offline</strong><small>Job chuyển sang trạng thái lỗi sau ngưỡng liên tiếp.</small></span></label>' +
+                '<label class="check-row"><input type="checkbox" id="job-notify-recovery"' + (notifyRecovery ? " checked" : "") + '><span><strong>Phục hồi</strong><small>Gửi khi job hoạt động trở lại kèm thời gian downtime.</small></span></label>' +
+                '<label class="check-row"><input type="checkbox" id="job-notify-auth"' + (notifyAuth ? " checked" : "") + '><span><strong>Lỗi 401/403</strong><small>Cảnh báo ngay khi xác thực thất bại.</small></span></label>' +
+                '<label class="check-row"><input type="checkbox" id="job-notify-timeout"' + (notifyTimeout ? " checked" : "") + '><span><strong>Timeout</strong><small>Cảnh báo ngay khi request vượt thời gian cho phép.</small></span></label>' +
+                '<label class="check-row"><input type="checkbox" id="job-notify-slow"' + (notifySlow ? " checked" : "") + '><span><strong>Phản hồi chậm</strong><small>Cảnh báo khi response vượt ngưỡng chậm.</small></span></label>' +
+                '<label class="check-row"><input type="checkbox" id="job-notify-lifecycle"' + (notifyLifecycle ? " checked" : "") + '><span><strong>Lifecycle</strong><small>Bật, tắt hoặc xóa job.</small></span></label>' +
+                '<label class="check-row"><input type="checkbox" id="job-notify-missed"' + (notifyMissed ? " checked" : "") + '><span><strong>Bỏ lỡ lịch</strong><small>Cảnh báo khi scheduler bỏ lỡ lần chạy.</small></span></label>' +
+              "</div>" +
+              '<label class="field"><span class="field-label">Ngưỡng lỗi liên tiếp</span><input class="input" id="job-failure-threshold" type="number" min="1" max="20" value="' + esc(failureThreshold) + '"></label>' +
+              '<label class="field"><span class="field-label">Nhắc lại (phút)</span><input class="input" id="job-repeat-alert" type="number" min="0" max="1440" value="' + esc(repeatAlert) + '"><span class="field-hint">0 = không nhắc lại.</span></label>' +
+              '<label class="field"><span class="field-label">Ngưỡng chậm (ms)</span><input class="input" id="job-slow-threshold" type="number" min="0" max="60000" step="100" value="' + esc(slowThreshold) + '"></label>' +
+            "</div>" +
             '<div class="advanced-note">Tắt thông báo chỉ ảnh hưởng job này. Telegram Secrets và các job khác không thay đổi.</div>' +
           "</div>" +
           '<div class="editor-panel is-hidden" data-editor-panel="advanced">' +
             '<div class="form-grid">' +
-              '<label class="field"><span class="field-label">Timeout (ms)</span><input class="input" id="job-timeout" type="number" min="1000" max="15000" step="500" value="' + esc(timeout) + '" required><span class="field-hint">Tối đa 15 giây mỗi lần thử.</span></label>' +
+              '<label class="field"><span class="field-label">Timeout (ms)</span><input class="input" id="job-timeout" type="number" min="1000" max="60000" step="500" value="' + esc(timeout) + '" required><span class="field-hint">Tối đa 60 giây mỗi lần thử.</span></label>' +
               '<label class="field"><span class="field-label">Retry khi lỗi</span><select class="select" id="job-retry">' +
                 [0, 1, 2].map(function (value) {
                   return '<option value="' + value + '"' + (retry === value ? " selected" : "") + ">" + value + " lần</option>";
@@ -712,6 +784,17 @@
               '<div class="span-2 option-list">' +
                 '<label class="check-row"><input type="checkbox" id="job-success-redirect"' + (successOnRedirect ? " checked" : "") + '><span><strong>HTTP 3xx là thành công</strong><small>Không tự động follow redirect. Request dừng ở response 3xx.</small></span></label>' +
                 '<label class="check-row"><input type="checkbox" id="job-retry-unsafe"' + (retryUnsafe ? " checked" : "") + '><span><strong>Cho phép retry request thay đổi dữ liệu</strong><small>Mặc định chỉ GET/HEAD được retry. POST/PUT/PATCH/DELETE không retry nếu chưa bật.</small></span></label>' +
+              "</div>" +
+              '<div class="form-section span-2">' +
+                '<div class="section-label">' + iconPulse() + " Điều kiện thành công &amp; Response Inspector</div>" +
+                '<div class="form-grid">' +
+                  '<label class="field span-2"><span class="field-label">HTTP success status codes</span><input class="input" id="job-success-codes" placeholder="200,201,204 hoặc 200-299" value="' + esc(successCodes) + '"><span class="field-hint">Để trống để dùng mặc định 2xx (và 3xx nếu bật ở trên). Hỗ trợ khoảng 200-299.</span></label>' +
+                  '<div class="span-2 option-list">' +
+                    '<label class="check-row"><input type="checkbox" id="job-capture-headers"' + (captureHeaders ? " checked" : "") + '><span><strong>Lưu response headers</strong><small>Header nhạy cảm được lọc trước khi lưu.</small></span></label>' +
+                    '<label class="check-row"><input type="checkbox" id="job-capture-body"' + (captureBody ? " checked" : "") + '><span><strong>Lưu response body</strong><small>Body được giới hạn dung lượng và lọc dữ liệu nhạy cảm.</small></span></label>' +
+                  "</div>" +
+                  '<label class="field"><span class="field-label">Giới hạn body (bytes)</span><input class="input" id="job-body-limit" type="number" min="0" max="16384" step="1024" value="' + esc(bodyLimit) + '"><span class="field-hint">0 = không lưu body. Tối đa 16KB.</span></label>' +
+                "</div>" +
               "</div>" +
               '<div class="form-section span-2">' +
                 '<div class="section-label">' + iconSettings() + " Authentication</div>" +
@@ -778,6 +861,41 @@
     var basicBox = $("#job-basic-box", modal);
     var headersBox = $("#job-headers", modal);
     var testResult = $("#job-test-result", modal);
+    var scheduleModeSelect = $("#job-schedule-mode", modal);
+    var scheduleTimeField = $("#job-schedule-time-field", modal);
+    var scheduleWeekdaysField = $("#job-schedule-weekdays-field", modal);
+    var scheduleDomField = $("#job-schedule-dom-field", modal);
+    var scheduleCronField = $("#job-schedule-cron-field", modal);
+    var intervalField = $("#job-interval-field", modal);
+    var intervalChips = $("#job-interval-chips", modal);
+    var nextRunsBox = $("#job-next-runs", modal);
+
+    function syncScheduleVisibility() {
+      var mode = scheduleModeSelect.value;
+      intervalField.classList.toggle("is-hidden", mode !== "interval");
+      intervalChips.classList.toggle("is-hidden", mode !== "interval");
+      scheduleTimeField.classList.toggle("is-hidden", !(mode === "daily" || mode === "weekly" || mode === "monthly"));
+      scheduleWeekdaysField.classList.toggle("is-hidden", mode !== "weekly");
+      scheduleDomField.classList.toggle("is-hidden", mode !== "monthly");
+      scheduleCronField.classList.toggle("is-hidden", mode !== "cron");
+    }
+
+    function buildScheduleConfig() {
+      var mode = scheduleModeSelect.value;
+      var config = { intervalMinutes: Number($("#job-interval", modal).value) };
+      if (mode === "daily" || mode === "weekly" || mode === "monthly") {
+        config.time = $("#job-schedule-time", modal).value || "09:00";
+      }
+      if (mode === "weekly") {
+        config.weekdays = String($("#job-schedule-weekdays", modal).value || "")
+          .split(",")
+          .map(function (part) { return Number(part.trim()); })
+          .filter(function (day) { return Number.isInteger(day) && day >= 0 && day <= 6; });
+      }
+      if (mode === "monthly") config.dayOfMonth = Number($("#job-schedule-dom", modal).value);
+      if (mode === "cron") config.cron = $("#job-schedule-cron", modal).value.trim();
+      return config;
+    }
 
     function syncBodyVisibility() {
       var sendsBody = methodSelect.value !== "GET" && methodSelect.value !== "HEAD";
@@ -856,6 +974,25 @@
         retry_unsafe_methods: $("#job-retry-unsafe", modal).checked,
         notifications_enabled: $("#job-notifications", modal).checked,
         enabled: $("#job-enabled", modal).checked,
+        schedule_mode: scheduleModeSelect.value,
+        schedule_config: buildScheduleConfig(),
+        schedule_start_at: parseDateTimeLocal($("#job-schedule-start", modal).value),
+        schedule_end_at: parseDateTimeLocal($("#job-schedule-end", modal).value),
+        jitter_seconds: Number($("#job-jitter", modal).value),
+        success_status_codes: $("#job-success-codes", modal).value.trim(),
+        capture_response_headers: $("#job-capture-headers", modal).checked,
+        capture_response_body: $("#job-capture-body", modal).checked,
+        response_body_limit: Number($("#job-body-limit", modal).value),
+        notify_offline: $("#job-notify-offline", modal).checked,
+        notify_recovery: $("#job-notify-recovery", modal).checked,
+        notify_auth: $("#job-notify-auth", modal).checked,
+        notify_timeout: $("#job-notify-timeout", modal).checked,
+        notify_slow: $("#job-notify-slow", modal).checked,
+        notify_lifecycle: $("#job-notify-lifecycle", modal).checked,
+        notify_missed: $("#job-notify-missed", modal).checked,
+        failure_threshold: Number($("#job-failure-threshold", modal).value),
+        repeat_alert_minutes: Number($("#job-repeat-alert", modal).value),
+        slow_threshold_ms: Number($("#job-slow-threshold", modal).value),
         basic_auth: null,
       };
 
@@ -892,14 +1029,22 @@
     function renderTestResult(test) {
       var success = Boolean(test && test.success);
       testResult.className = "test-result " + (success ? "success" : "failure");
-      testResult.innerHTML =
+      var html =
         '<div class="test-head">' + (success ? "✓ Test thành công" : "✕ Test thất bại") + "</div>" +
         '<div class="test-metrics">' +
           '<div><span>HTTP Status</span><strong class="mono">' + esc(test && test.http_status !== null && test.http_status !== undefined ? test.http_status : "—") + "</strong></div>" +
           '<div><span>Response Time</span><strong class="mono">' + esc(formatResponse(test && test.response_ms)) + "</strong></div>" +
           '<div><span>Số lần thử</span><strong class="mono">' + esc(test && test.attempts || 0) + "</strong></div>" +
+          '<div><span>Phân loại</span><strong class="mono">' + esc(test && test.error_kind || "none") + "</strong></div>" +
         "</div>" +
         (test && test.error ? '<div class="test-error">' + esc(test.error) + "</div>" : "");
+      if (test && test.response_headers && Object.keys(test.response_headers).length) {
+        html += '<details class="test-details"><summary>Response headers</summary><pre>' + esc(JSON.stringify(test.response_headers, null, 2)) + "</pre></details>";
+      }
+      if (test && test.response_body) {
+        html += '<details class="test-details"><summary>Response body' + (test.body_truncated ? " (đã cắt bớt)" : "") + "</summary><pre>" + esc(test.response_body) + "</pre></details>";
+      }
+      testResult.innerHTML = html;
       testResult.classList.remove("is-hidden");
     }
 
@@ -919,6 +1064,41 @@
 
     methodSelect.addEventListener("change", syncBodyVisibility);
     syncBodyVisibility();
+
+    scheduleModeSelect.addEventListener("change", syncScheduleVisibility);
+    syncScheduleVisibility();
+
+    $("#job-preview-schedule", modal).addEventListener("click", async function () {
+      var button = this;
+      button.disabled = true;
+      nextRunsBox.textContent = "Đang tính lịch chạy…";
+      try {
+        var result = await api("/schedule/preview", {
+          method: "POST",
+          body: {
+            name: $("#job-name", modal).value.trim(),
+            url: $("#job-url", modal).value.trim(),
+            timezone: $("#job-timezone", modal).value,
+            interval_minutes: Number($("#job-interval", modal).value),
+            schedule_mode: scheduleModeSelect.value,
+            schedule_config: buildScheduleConfig(),
+            schedule_start_at: parseDateTimeLocal($("#job-schedule-start", modal).value),
+            schedule_end_at: parseDateTimeLocal($("#job-schedule-end", modal).value),
+            jitter_seconds: Number($("#job-jitter", modal).value),
+          },
+        });
+        var runs = result.next_runs || [];
+        nextRunsBox.innerHTML = runs.length
+          ? runs.map(function (ms, index) {
+              return "<div>" + (index + 1) + ". " + esc(formatDateTime(ms)) + "</div>";
+            }).join("")
+          : "Không có lần chạy nào trong tương lai (kiểm tra ngày kết thúc).";
+      } catch (error) {
+        nextRunsBox.textContent = error.message || "Không tính được lịch chạy.";
+      } finally {
+        button.disabled = false;
+      }
+    });
 
     authModeSelect.addEventListener("change", function () {
       syncAuthVisibility();
@@ -1254,8 +1434,8 @@
     }
   }
 
-  async function handleTelegramTest() {
-    var button = $("#telegram-test-btn");
+  async function handleTelegramTest(button) {
+    button = button || $("#telegram-test-btn");
     if (!button) return;
     button.disabled = true;
     var original = button.innerHTML;
@@ -1268,6 +1448,404 @@
     } finally {
       button.disabled = !state.telegramConfigured;
       button.innerHTML = original;
+    }
+  }
+
+  function formatBytes(value) {
+    if (value === null || value === undefined) return "—";
+    var bytes = Number(value);
+    if (!Number.isFinite(bytes)) return "—";
+    var units = ["B", "KB", "MB", "GB", "TB"];
+    var index = 0;
+    while (bytes >= 1024 && index < units.length - 1) {
+      bytes /= 1024;
+      index += 1;
+    }
+    return (index === 0 ? bytes : bytes.toFixed(1)) + " " + units[index];
+  }
+
+  function formatNumber(value) {
+    if (value === null || value === undefined) return "—";
+    return Number(value).toLocaleString("vi-VN");
+  }
+
+  function switchView(name) {
+    state.view = name;
+    $$(".nav-item").forEach(function (item) {
+      item.classList.toggle("is-active", item.getAttribute("data-view") === name);
+    });
+    $$("[data-view-panel]").forEach(function (panel) {
+      panel.classList.toggle("is-hidden", panel.getAttribute("data-view-panel") !== name);
+    });
+    if (name === "history") {
+      populateHistoryJobs();
+      loadHistory();
+    } else if (name === "statistics") {
+      loadStatistics(state.statsRange);
+    } else if (name === "resources") {
+      loadResources();
+    } else if (name === "notifications") {
+      loadNotifications();
+    } else if (name === "settings") {
+      renderSettings();
+    } else if (name === "cron") {
+      renderJobs();
+    }
+  }
+
+  function populateHistoryJobs() {
+    var select = $("#history-job");
+    if (!select) return;
+    var current = select.value;
+    select.innerHTML = '<option value="">Tất cả Job</option>' + state.jobs.map(function (job) {
+      return '<option value="' + esc(job.id) + '">' + esc(job.name) + "</option>";
+    }).join("");
+    if (current) select.value = current;
+  }
+
+  async function loadHistory() {
+    var container = $("#history-container");
+    if (!container) return;
+    container.innerHTML = '<div class="loading-row">Đang tải lịch sử…</div>';
+    var params = ["limit=100"];
+    var jobId = $("#history-job").value;
+    var status = $("#history-status").value;
+    var query = $("#history-q").value.trim();
+    var from = parseDateTimeLocal($("#history-from").value);
+    var to = parseDateTimeLocal($("#history-to").value);
+    if (jobId) params.push("job_id=" + encodeURIComponent(jobId));
+    if (status && status !== "all") params.push("status=" + encodeURIComponent(status));
+    if (query) params.push("q=" + encodeURIComponent(query));
+    if (from) params.push("from=" + encodeURIComponent(new Date(from).toISOString()));
+    if (to) params.push("to=" + encodeURIComponent(new Date(to).toISOString()));
+    try {
+      var result = await api("/history?" + params.join("&"));
+      var runs = result.runs || [];
+      if (!runs.length) {
+        container.innerHTML = '<div class="loading-row">Không có bản ghi phù hợp.</div>';
+        return;
+      }
+      container.innerHTML =
+        '<table class="data-table"><thead><tr>' +
+          "<th>Thời gian</th><th>Job</th><th>Kết quả</th><th>HTTP</th><th>Phản hồi</th><th>Loại lỗi</th><th>Lỗi</th>" +
+        "</tr></thead><tbody>" +
+        runs.map(function (run) {
+          return "<tr>" +
+            "<td>" + esc(formatDateTime(run.started_at)) + "</td>" +
+            "<td>" + esc(run.job_name) + "</td>" +
+            '<td><span class="run-result ' + (run.success ? "success" : "failure") + '">' + (run.success ? "● Thành công" : "● Thất bại") + "</span></td>" +
+            '<td class="mono">' + esc(run.http_status === null ? "—" : run.http_status) + "</td>" +
+            '<td class="mono">' + esc(formatResponse(run.response_ms)) + "</td>" +
+            "<td>" + esc(run.error_kind || "none") + "</td>" +
+            '<td class="wrap">' + esc(run.error || "—") + "</td>" +
+          "</tr>";
+        }).join("") +
+        "</tbody></table>";
+    } catch (error) {
+      container.innerHTML = '<div class="loading-row">' + esc(error.message || "Không tải được lịch sử.") + "</div>";
+    }
+  }
+
+  async function loadStatistics(range) {
+    state.statsRange = range;
+    $$("#stats-range .chip").forEach(function (chip) {
+      chip.classList.toggle("is-active", chip.getAttribute("data-range") === range);
+    });
+    try {
+      var result = await api("/stats?range=" + encodeURIComponent(range));
+      renderStatisticsSummary(result);
+      drawBarChart($("#uptime-chart"), (result.buckets || []).map(function (bucket) {
+        var total = bucket.total || 0;
+        return {
+          value: total > 0 ? (bucket.success / total) * 100 : 0,
+          label: formatTime(bucket.start),
+        };
+      }), "#3ddc97", "%");
+      drawBarChart($("#response-chart"), (result.buckets || []).map(function (bucket) {
+        return {
+          value: bucket.response_count > 0 ? bucket.response_sum / bucket.response_count : 0,
+          label: formatTime(bucket.start),
+        };
+      }), "#38bdf8", "ms");
+      renderStatusStats(result);
+      renderIncidents(result);
+    } catch (error) {
+      toast(error.message || "Không tải được thống kê.", "error");
+    }
+  }
+
+  function renderStatisticsSummary(result) {
+    var container = $("#stats-summary");
+    if (!container) return;
+    var totals = result.totals || {};
+    var cards = [
+      ["Uptime", totals.uptime_pct === null || totals.uptime_pct === undefined ? "—" : Number(totals.uptime_pct).toFixed(1) + "%", "Thời gian hoạt động"],
+      ["Tỷ lệ thành công", totals.success_rate_pct === null || totals.success_rate_pct === undefined ? "—" : Number(totals.success_rate_pct).toFixed(1) + "%", formatNumber(totals.total) + " lần chạy"],
+      ["Phản hồi TB", totals.avg_response_ms === null || totals.avg_response_ms === undefined ? "—" : formatResponse(totals.avg_response_ms), formatNumber(totals.response_count) + " mẫu"],
+      ["Downtime", formatDurationShort(totals.downtime_ms || 0), formatNumber(totals.incidents) + " sự cố"],
+    ];
+    container.innerHTML = cards.map(function (card) {
+      return '<article class="stat-card"><div class="stat-top"><span class="stat-label">' + esc(card[0]) + '</span></div><div class="stat-value">' + esc(card[1]) + '</div><div class="stat-foot">' + esc(card[2]) + "</div></article>";
+    }).join("");
+  }
+
+  function drawBarChart(canvas, points, color) {
+    if (!canvas) return;
+    var dpr = window.devicePixelRatio || 1;
+    var cssWidth = canvas.clientWidth || (canvas.parentNode ? canvas.parentNode.clientWidth : 600) || 600;
+    var cssHeight = 180;
+    canvas.width = Math.round(cssWidth * dpr);
+    canvas.height = Math.round(cssHeight * dpr);
+    canvas.style.height = cssHeight + "px";
+    var ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssWidth, cssHeight);
+    ctx.font = "10px system-ui, sans-serif";
+    if (!points.length) {
+      ctx.fillStyle = "#64748b";
+      ctx.fillText("Chưa có dữ liệu", 12, 24);
+      return;
+    }
+    var max = Math.max.apply(null, points.map(function (point) { return point.value; }).concat([1]));
+    var padLeft = 34;
+    var padBottom = 20;
+    var padTop = 12;
+    var plotWidth = Math.max(1, cssWidth - padLeft - 8);
+    var plotHeight = cssHeight - padBottom - padTop;
+    var barWidth = plotWidth / points.length;
+    ctx.strokeStyle = "rgba(148,163,184,0.18)";
+    ctx.beginPath();
+    ctx.moveTo(padLeft, cssHeight - padBottom);
+    ctx.lineTo(cssWidth - 8, cssHeight - padBottom);
+    ctx.stroke();
+    ctx.fillStyle = "#64748b";
+    ctx.fillText(String(Math.round(max)), 2, padTop + 8);
+    points.forEach(function (point, index) {
+      var height = Math.max(1, (point.value / max) * plotHeight);
+      var x = padLeft + index * barWidth + Math.max(0, (barWidth - 6) / 2);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.85;
+      ctx.fillRect(x, cssHeight - padBottom - height, Math.max(2, barWidth - 6), height);
+      ctx.globalAlpha = 1;
+    });
+    ctx.fillStyle = "#64748b";
+    if (points.length <= 12) {
+      points.forEach(function (point, index) {
+        var x = padLeft + index * barWidth + Math.max(0, (barWidth - 6) / 2);
+        ctx.fillText(point.label, x, cssHeight - 6);
+      });
+    } else {
+      ctx.fillText(points[0].label, padLeft, cssHeight - 6);
+      ctx.fillText(points[points.length - 1].label, cssWidth - 60, cssHeight - 6);
+    }
+  }
+
+  function renderStatusStats(result) {
+    var container = $("#status-stats");
+    if (!container) return;
+    var counts = result.status_counts || {};
+    var keys = Object.keys(counts).sort(function (left, right) {
+      if (left === "none") return 1;
+      if (right === "none") return -1;
+      return Number(left) - Number(right);
+    });
+    container.innerHTML = keys.length
+      ? keys.map(function (key) {
+          return '<div class="status-line"><span>HTTP ' + esc(key === "none" ? "không có" : key) + "</span><strong>" + esc(formatNumber(counts[key])) + "</strong></div>";
+        }).join("")
+      : '<div class="advanced-note">Chưa có dữ liệu HTTP status.</div>';
+  }
+
+  function renderIncidents(result) {
+    var container = $("#incident-list");
+    if (!container) return;
+    var incidents = result.incidents || [];
+    container.innerHTML = incidents.length
+      ? incidents.slice(0, 20).map(function (incident) {
+          var end = incident.ended_at || Date.now();
+          return '<div class="incident-line"><strong>' + esc(incident.job_name || ("Job #" + incident.job_id)) + "</strong><span>" +
+            esc(formatDateTime(incident.started_at)) + " · " + esc(formatDurationShort(end - incident.started_at)) +
+            (incident.ended_at ? "" : " · đang diễn ra") + "</span>" +
+            (incident.error ? "<small>" + esc(incident.error) + "</small>" : "") +
+            "</div>";
+        }).join("")
+      : '<div class="advanced-note">Không có sự cố trong khoảng thời gian này.</div>';
+  }
+
+  async function loadResources() {
+    try {
+      var result = await api("/resources?days=30");
+      var note = $("#resources-note");
+      if (note) note.textContent = result.note || "";
+      renderQuota(result);
+      renderInternalUsage(result);
+    } catch (error) {
+      toast(error.message || "Không tải được tài nguyên.", "error");
+    }
+  }
+
+  function renderQuota(result) {
+    var cards = $("#resource-cards");
+    var table = $("#quota-table");
+    var quota = result.quota || [];
+    if (cards) {
+      cards.innerHTML = quota.length
+        ? quota.map(function (item) {
+            var level = item.level ? " · cảnh báo " + item.level + "%" : "";
+            return '<article class="stat-card"><div class="stat-top"><span class="stat-label">' + esc(item.label) + '</span></div><div class="stat-value">' + esc(item.percent === null ? "—" : Number(item.percent).toFixed(1) + "%") + '</div><div class="stat-foot">' + esc(item.unit === "bytes" ? formatBytes(item.used) : formatNumber(item.used)) + " / " + esc(item.unit === "bytes" ? formatBytes(item.limit) : formatNumber(item.limit)) + esc(level) + "</div></article>";
+          }).join("")
+        : '<article class="stat-card"><div class="stat-top"><span class="stat-label">Cloudflare Analytics</span></div><div class="stat-value">Chưa có</div><div class="stat-foot">Collector bên ngoài chưa ghi số liệu.</div></article>';
+    }
+    if (table) {
+      table.innerHTML = quota.length
+        ? '<table class="data-table"><thead><tr><th>Chỉ số</th><th>Đã dùng</th><th>Giới hạn Free</th><th>%</th><th>Ngưỡng</th></tr></thead><tbody>' +
+            quota.map(function (item) {
+              var used = item.unit === "bytes" ? formatBytes(item.used) : formatNumber(item.used);
+              var limit = item.unit === "bytes" ? formatBytes(item.limit) : formatNumber(item.limit);
+              return "<tr><td>" + esc(item.label) + '</td><td class="mono">' + esc(used) + '</td><td class="mono">' + esc(limit) + '</td><td class="mono">' + esc(item.percent === null ? "—" : Number(item.percent).toFixed(1) + "%") + "</td><td>" + esc(item.level ? item.level + "%" : "—") + "</td></tr>";
+            }).join("") + "</tbody></table>"
+        : '<div class="advanced-note">Chưa có dữ liệu Cloudflare API. Số liệu bên dưới là ước tính nội bộ.</div>';
+    }
+  }
+
+  function renderInternalUsage(result) {
+    var container = $("#resource-internal");
+    if (!container) return;
+    var internal = result.internal || {};
+    var daily = internal.estimated_daily || {};
+    var monthly = internal.estimated_monthly || {};
+    var rows = [
+      ["Pings thực tế", formatNumber(internal.pings), "—"],
+      ["Retries thực tế", formatNumber(internal.retries), "—"],
+      ["Failures thực tế", formatNumber(internal.failures), "—"],
+      ["Job đang bật", formatNumber(internal.active_jobs), "—"],
+      ["Số ngày quan sát", formatNumber(internal.observed_days), "—"],
+      ["Ước tính Worker requests", formatNumber(daily.worker_requests), formatNumber(monthly.worker_requests)],
+      ["Ước tính Subrequests", formatNumber(daily.subrequests), formatNumber(monthly.subrequests)],
+      ["Ước tính D1 rows read", formatNumber(daily.pings), "—"],
+    ];
+    container.innerHTML = '<table class="data-table"><thead><tr><th>Chỉ số</th><th>Trung bình/ngày</th><th>Ước tính/tháng</th></tr></thead><tbody>' +
+      rows.map(function (row) {
+        return "<tr><td>" + esc(row[0]) + '</td><td class="mono">' + esc(row[1]) + '</td><td class="mono">' + esc(row[2]) + "</td></tr>";
+      }).join("") + "</tbody></table>" +
+      '<p class="advanced-note" style="padding:10px 0 0">Ước tính nội bộ chỉ mang tính tham khảo, không dùng để gửi cảnh báo quota.</p>';
+  }
+
+  function loadNotifications() {
+    var container = $("#notification-summary");
+    if (!container) return;
+    if (!state.jobs.length) {
+      container.innerHTML = '<div class="advanced-note">Chưa có job nào.</div>';
+      return;
+    }
+    container.innerHTML = state.jobs.map(function (job) {
+      var types = [];
+      if (!job.notifications_enabled) {
+        types.push("Tắt toàn bộ");
+      } else {
+        if (job.notify_offline) types.push("Offline");
+        if (job.notify_recovery) types.push("Phục hồi");
+        if (job.notify_auth) types.push("401/403");
+        if (job.notify_timeout) types.push("Timeout");
+        if (job.notify_slow) types.push("Chậm");
+        if (job.notify_lifecycle) types.push("Lifecycle");
+        if (job.notify_missed) types.push("Bỏ lỡ");
+      }
+      return '<div class="notification-card"><strong>' + esc(job.name) + "</strong><span>" + esc(types.join(" · ") || "—") + "</span></div>";
+    }).join("");
+  }
+
+  function renderSettings() {
+    var container = $("#settings-content");
+    if (!container) return;
+    var limits = state.limits || {};
+    var rows = [
+      ["Phiên bản", "1.2.0"],
+      ["Scheduler", "Cloudflare Cron * * * * * (mỗi phút)"],
+      ["Timezone mặc định", "Asia/Ho_Chi_Minh"],
+      ["Timeout tối đa", formatNumber(limits.max_timeout_ms || 60000) + " ms"],
+      ["Số job tối đa", formatNumber(limits.max_jobs || 50)],
+      ["Retry tối đa", formatNumber(limits.max_retries || 3)],
+      ["Mã hóa credentials", "AES-256-GCM trong D1"],
+      ["Telegram", state.telegramConfigured ? "Đã cấu hình" : "Chưa cấu hình"],
+    ];
+    container.innerHTML = '<div class="detail-grid" style="padding:16px">' + rows.map(function (row) {
+      return '<div class="detail-stat"><span>' + esc(row[0]) + "</span><strong>" + esc(row[1]) + "</strong></div>";
+    }).join("") + "</div>" +
+      '<p class="advanced-note" style="padding:0 16px 16px">Token, password và API key không bao giờ hiển thị lại. Backup mặc định không chứa plaintext secret.</p>';
+  }
+
+  function downloadJson(data, filename) {
+    var blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  async function exportJobs(mode) {
+    try {
+      var result = await api("/jobs/export?mode=" + encodeURIComponent(mode));
+      downloadJson(result, "toolnet-cron-" + mode + "-" + new Date().toISOString().slice(0, 10) + ".json");
+      toast(mode === "encrypted" ? "Đã xuất backup mã hóa." : "Đã xuất JSON an toàn.", "success");
+    } catch (error) {
+      toast(error.message || "Không xuất được dữ liệu.", "error");
+    }
+  }
+
+  function parseImportText() {
+    var text = $("#import-text").value.trim();
+    if (!text) throw new Error("Chưa có nội dung để import.");
+    var parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) return { jobs: parsed, checksum: null };
+    if (parsed && Array.isArray(parsed.jobs)) return parsed;
+    throw new Error("File không đúng định dạng export.");
+  }
+
+  async function previewImport() {
+    var resultBox = $("#import-result");
+    try {
+      var payload = parseImportText();
+      state.importPayload = payload;
+      var preview = await api("/jobs/import/preview", { method: "POST", body: payload });
+      var items = preview.items || [];
+      resultBox.innerHTML =
+        '<p class="advanced-note">Hợp lệ: ' + esc(preview.valid) + " · Lỗi: " + esc(preview.invalid) + " · Trùng: " + esc(preview.duplicates) + "</p>" +
+        '<table class="data-table"><thead><tr><th>#</th><th>Job</th><th>Trạng thái</th><th>Ghi chú</th></tr></thead><tbody>' +
+        items.map(function (item) {
+          var notes = (item.errors || []).concat(item.warnings || []).join("; ");
+          return "<tr><td>" + esc(item.index + 1) + "</td><td>" + esc(item.name || item.url || "—") + "</td><td>" +
+            (item.valid ? (item.duplicate ? "Trùng" : "Hợp lệ") : "Lỗi") + '</td><td class="wrap">' + esc(notes || "—") + "</td></tr>";
+        }).join("") + "</tbody></table>";
+      $("#import-apply").disabled = !(preview.valid > 0 && preview.invalid === 0);
+    } catch (error) {
+      state.importPayload = null;
+      $("#import-apply").disabled = true;
+      resultBox.innerHTML = '<p class="form-error">' + esc(error.message || "Không đọc được dữ liệu import.") + "</p>";
+    }
+  }
+
+  async function applyImport() {
+    if (!state.importPayload) return;
+    var button = $("#import-apply");
+    button.disabled = true;
+    try {
+      var result = await api("/jobs/import", {
+        method: "POST",
+        body: Object.assign({}, state.importPayload, { on_duplicate: "skip" }),
+      });
+      toast("Import xong · tạo " + result.created + " · cập nhật " + result.updated + " · bỏ qua " + result.skipped, "success", 6000);
+      $("#import-result").innerHTML = '<p class="advanced-note">Đã import xong.</p>';
+      state.importPayload = null;
+      await loadOverview(true);
+    } catch (error) {
+      toast(error.message || "Import thất bại.", "error");
+      button.disabled = false;
     }
   }
 
@@ -1315,11 +1893,58 @@
       openEditor(null);
     });
 
+    var newJobCron = $("#new-job-btn-cron");
+    if (newJobCron) {
+      newJobCron.addEventListener("click", function () {
+        openEditor(null);
+      });
+    }
+
+    $$(".nav-item").forEach(function (item) {
+      item.addEventListener("click", function () {
+        switchView(item.getAttribute("data-view"));
+      });
+    });
+
     $("#refresh-btn").addEventListener("click", function () {
       loadOverview(true);
     });
 
-    $("#telegram-test-btn").addEventListener("click", handleTelegramTest);
+    $("#telegram-test-btn").addEventListener("click", function () {
+      handleTelegramTest($("#telegram-test-btn"));
+    });
+
+    var telegramViewBtn = $("#telegram-test-btn-view");
+    if (telegramViewBtn) {
+      telegramViewBtn.addEventListener("click", function () {
+        handleTelegramTest(telegramViewBtn);
+      });
+    }
+
+    var historyRefresh = $("#history-refresh");
+    if (historyRefresh) historyRefresh.addEventListener("click", loadHistory);
+    ["#history-job", "#history-status", "#history-q"].forEach(function (selector) {
+      var node = $(selector);
+      if (node) node.addEventListener("change", loadHistory);
+    });
+
+    $$("#stats-range .chip").forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        loadStatistics(chip.getAttribute("data-range") || "24h");
+      });
+    });
+
+    var resourcesRefresh = $("#resources-refresh");
+    if (resourcesRefresh) resourcesRefresh.addEventListener("click", loadResources);
+
+    var exportSafe = $("#export-safe");
+    if (exportSafe) exportSafe.addEventListener("click", function () { exportJobs("safe"); });
+    var exportEncrypted = $("#export-encrypted");
+    if (exportEncrypted) exportEncrypted.addEventListener("click", function () { exportJobs("encrypted"); });
+    var importPreview = $("#import-preview");
+    if (importPreview) importPreview.addEventListener("click", previewImport);
+    var importApply = $("#import-apply");
+    if (importApply) importApply.addEventListener("click", applyImport);
 
     $$(".tab").forEach(function (tab) {
       tab.addEventListener("click", function () {
