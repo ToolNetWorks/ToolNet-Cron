@@ -13,6 +13,7 @@ import { ApiError, errorResponse, jsonResponse, methodNotAllowed } from "./error
 import { healthHandler } from "./health";
 import { heartbeatHandler } from "./heartbeat";
 import { historyHandler } from "./history";
+import { metricsIngestHandler } from "./metrics";
 import { resourcesHandler } from "./resources";
 import { schedulePreviewHandler } from "./schedule";
 import { statisticsHandler } from "./statistics";
@@ -43,6 +44,7 @@ const PUBLIC_API = new Set([
   "/api/session",
   "/api/health",
   "/api/heartbeat",
+  "/api/metrics/ingest",
 ]);
 
 function staticResponse(
@@ -126,6 +128,10 @@ async function routeApi(
   if (pathname === "/api/heartbeat") {
     if (request.method !== "GET") return methodNotAllowed("GET");
     return heartbeatHandler(env);
+  }
+  if (pathname === "/api/metrics/ingest") {
+    if (request.method !== "POST") return methodNotAllowed("POST");
+    return metricsIngestHandler(env, request);
   }
   if (pathname === "/api/stats") {
     if (request.method !== "GET") return methodNotAllowed("GET");

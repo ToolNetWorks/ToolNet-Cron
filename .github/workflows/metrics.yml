@@ -21,10 +21,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
       - name: Collect and store actual Cloudflare analytics
         run: node scripts/collect-metrics.mjs
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          METRICS_INGEST_TOKEN: ${{ secrets.METRICS_INGEST_TOKEN }}
+          METRICS_INGEST_URL: https://toolnet-cron.binhbongbot-vn.workers.dev

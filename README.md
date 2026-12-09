@@ -95,6 +95,13 @@ Required GitHub repository secrets:
 - `CLOUDFLARE_API_TOKEN` — scoped to Workers Scripts Write, Workers Scripts
   Read and Account Settings Read for this account.
 - `CLOUDFLARE_ACCOUNT_ID`
+- `METRICS_INGEST_TOKEN` — same value as the Worker secret, used by the hourly
+  Cloudflare metrics collector.
+
+The `Collect Cloudflare Metrics` workflow reads Cloudflare Analytics with the
+API token and posts the aggregates to the Worker, so the token does not need D1
+write permission. The `External Watchdog` workflow checks `/api/heartbeat`
+every 10 minutes and alerts Telegram if ToolNet Cron stops reporting.
 
 Schema migrations are not run by the deploy workflow. Apply them explicitly
 when the database schema changes:
@@ -121,6 +128,8 @@ The Worker requires these Cloudflare secrets:
   falls back to it so old ciphertext keeps working; re-save jobs, then remove it.
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_CHAT_ID`
+- `METRICS_INGEST_TOKEN` — random token shared with the GitHub Actions metrics
+  collector; protects the Worker metrics ingest endpoint.
 
 `ADMIN_TOKEN` is also the session-signing key. Rotating it invalidates all
 dashboard sessions. To rotate `JOB_ENCRYPTION_KEY`, set the old value as
@@ -137,6 +146,7 @@ toolnet-cron` header.
 | --- | --- | --- |
 | GET | `/api/health` | Worker/D1/scheduler health |
 | GET | `/api/heartbeat` | Public minimal scheduler heartbeat |
+| POST | `/api/metrics/ingest` | Token-protected Cloudflare metrics ingest |
 | POST | `/api/login` | Admin login |
 | POST | `/api/logout` | Clear session |
 | GET | `/api/session` | Session check |

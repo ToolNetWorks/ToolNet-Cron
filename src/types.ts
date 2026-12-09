@@ -3,6 +3,7 @@ export interface Env {
   ADMIN_TOKEN: string;
   JOB_ENCRYPTION_KEY?: string;
   JOB_ENCRYPTION_KEY_PREVIOUS?: string;
+  METRICS_INGEST_TOKEN?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
   APP_VERSION?: string;
