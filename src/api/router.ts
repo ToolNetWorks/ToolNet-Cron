@@ -11,6 +11,18 @@ import {
 } from "./auth";
 import { ApiError, errorResponse, jsonResponse, methodNotAllowed } from "./errors";
 import { healthHandler } from "./health";
+import { heartbeatHandler } from "./heartbeat";
+import { historyHandler } from "./history";
+import { resourcesHandler } from "./resources";
+import { schedulePreviewHandler } from "./schedule";
+import { statisticsHandler } from "./statistics";
+import {
+  backupExportHandler,
+  backupRestoreHandler,
+  exportJobsHandler,
+  importJobsHandler,
+  importPreviewHandler,
+} from "./transfer";
 import {
   createJobHandler,
   deleteJobHandler,
@@ -30,6 +42,7 @@ const PUBLIC_API = new Set([
   "/api/logout",
   "/api/session",
   "/api/health",
+  "/api/heartbeat",
 ]);
 
 function staticResponse(
@@ -109,6 +122,50 @@ async function routeApi(
   if (pathname === "/api/health") {
     if (request.method !== "GET") return methodNotAllowed("GET");
     return healthHandler(env);
+  }
+  if (pathname === "/api/heartbeat") {
+    if (request.method !== "GET") return methodNotAllowed("GET");
+    return heartbeatHandler(env);
+  }
+  if (pathname === "/api/stats") {
+    if (request.method !== "GET") return methodNotAllowed("GET");
+    return statisticsHandler(env, request);
+  }
+  if (pathname === "/api/resources") {
+    if (request.method !== "GET") return methodNotAllowed("GET");
+    return resourcesHandler(env, request);
+  }
+  if (pathname === "/api/history") {
+    if (request.method !== "GET") return methodNotAllowed("GET");
+    return historyHandler(env, request);
+  }
+  if (pathname === "/api/schedule/preview") {
+    if (request.method !== "POST") return methodNotAllowed("POST");
+    return schedulePreviewHandler(env, request);
+  }
+  if (pathname === "/api/jobs/export") {
+    if (request.method !== "GET") return methodNotAllowed("GET");
+    return exportJobsHandler({ env }, request);
+  }
+  if (pathname === "/api/jobs/import/preview") {
+    if (request.method !== "POST") return methodNotAllowed("POST");
+    return importPreviewHandler({ env }, request);
+  }
+  if (pathname === "/api/jobs/import") {
+    if (request.method !== "POST") return methodNotAllowed("POST");
+    return importJobsHandler({ env }, request);
+  }
+  if (pathname === "/api/backup/export") {
+    if (request.method !== "GET") return methodNotAllowed("GET");
+    return backupExportHandler({ env });
+  }
+  if (pathname === "/api/backup/restore/preview") {
+    if (request.method !== "POST") return methodNotAllowed("POST");
+    return importPreviewHandler({ env }, request);
+  }
+  if (pathname === "/api/backup/restore") {
+    if (request.method !== "POST") return methodNotAllowed("POST");
+    return backupRestoreHandler({ env }, request);
   }
   if (pathname === "/api/overview") {
     if (request.method !== "GET") return methodNotAllowed("GET");

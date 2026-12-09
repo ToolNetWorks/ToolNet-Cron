@@ -1,0 +1,71 @@
+name: External Watchdog
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check ToolNet Cron heartbeat
+        id: check
+        env:
+          WATCHDOG_URL: https://toolnet-cron.binhbongbot-vn.workers.dev/api/heartbeat
+        run: |
+          set -euo pipefail
+          mkdir -p .watchdog-state
+          echo "heartbeat=no response" >> "$GITHUB_OUTPUT"
+          if curl -fsS --max-time 15 "$WATCHDOG_URL" -o heartbeat.json; then
+            echo "heartbeat=$(cat heartbeat.json)" >> "$GITHUB_OUTPUT"
+            ACTIVE=$(jq -r '.scheduler_active // false' heartbeat.json)
+            OK=$(jq -r '.ok // false' heartbeat.json)
+            LAST=$(jq -r '.scheduler_last_tick // 0' heartbeat.json)
+            NOW_MS=$(date +%s%3N)
+            AGE=$(( NOW_MS - LAST ))
+            if [ "$OK" = "true" ] && [ "$ACTIVE" = "true" ] && [ "$AGE" -lt 300000 ]; then
+              echo "healthy=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "healthy=false" >> "$GITHUB_OUTPUT"
+
+      - name: Restore watchdog alert state
+        uses: actions/cache@v4
+        with:
+          path: .watchdog-state
+          key: watchdog-state-${{ github.run_id }}
+          restore-keys: watchdog-state-
+
+      - name: Send Telegram alert (deduplicated for 1 hour)
+        if: steps.check.outputs.healthy != 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          HEARTBEAT: ${{ steps.check.outputs.heartbeat }}
+        run: |
+          set -euo pipefail
+          NOW=$(date +%s)
+          LAST=0
+          if [ -f .watchdog-state/last_alert ]; then LAST=$(cat .watchdog-state/last_alert); fi
+          if [ $(( NOW - LAST )) -lt 3600 ]; then
+            echo "Alert already sent within the last hour; skipping."
+            exit 0
+          fi
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
+            echo "::error::TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID GitHub secrets are required for the watchdog."
+            exit 1
+          fi
+          TEXT="🔴 <b>TOOLNET CRON WATCHDOG</b>%0A%0AHeartbeat không khỏe hoặc Scheduler không hoạt động.%0A<code>${HEARTBEAT:-no response}</code>%0A%0AThời điểm: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          curl -fsS --max-time 15 \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            -d "chat_id=${TELEGRAM_CHAT_ID}" \
+            -d "parse_mode=HTML" \
+            -d "disable_web_page_preview=true" \
+            --data-urlencode "text=${TEXT//%0A/$'\n'}"
+          echo "$NOW" > .watchdog-state/last_alert

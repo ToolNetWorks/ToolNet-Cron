@@ -16,7 +16,7 @@ import { dirname, resolve } from "node:path";
 import process from "node:process";
 
 const DATABASE = "toolnet-cron-db";
-const MIGRATION_VERSION = "2026-12-09-advanced-requests";
+const MIGRATION_VERSION = "2026-12-10-advanced-scheduler";
 const WRANGLER = resolve("node_modules/.bin/wrangler");
 const TMP_SQL = "/tmp/opencode/toolnet-cron-migration.sql";
 const CHECK_ONLY = process.argv.includes("--check");
@@ -91,7 +91,35 @@ CREATE TABLE IF NOT EXISTS jobs (
   alert_state TEXT NOT NULL DEFAULT 'unknown',
   last_alert_at INTEGER,
   down_since INTEGER,
-  last_missed_at INTEGER
+  last_missed_at INTEGER,
+  request_encrypted TEXT,
+  body_format TEXT NOT NULL DEFAULT 'raw',
+  timezone TEXT NOT NULL DEFAULT 'Asia/Ho_Chi_Minh',
+  success_on_redirect INTEGER NOT NULL DEFAULT 1,
+  retry_unsafe_methods INTEGER NOT NULL DEFAULT 0,
+  notifications_enabled INTEGER NOT NULL DEFAULT 1,
+  schedule_mode TEXT NOT NULL DEFAULT 'interval',
+  schedule_config TEXT NOT NULL DEFAULT '{}',
+  schedule_start_at INTEGER,
+  schedule_end_at INTEGER,
+  jitter_seconds INTEGER NOT NULL DEFAULT 0,
+  success_status_codes TEXT NOT NULL DEFAULT '',
+  capture_response_headers INTEGER NOT NULL DEFAULT 0,
+  capture_response_body INTEGER NOT NULL DEFAULT 0,
+  response_body_limit INTEGER NOT NULL DEFAULT 0,
+  notify_offline INTEGER NOT NULL DEFAULT 1,
+  notify_recovery INTEGER NOT NULL DEFAULT 1,
+  notify_auth INTEGER NOT NULL DEFAULT 1,
+  notify_timeout INTEGER NOT NULL DEFAULT 1,
+  notify_slow INTEGER NOT NULL DEFAULT 0,
+  notify_lifecycle INTEGER NOT NULL DEFAULT 1,
+  notify_missed INTEGER NOT NULL DEFAULT 1,
+  failure_threshold INTEGER NOT NULL DEFAULT 3,
+  repeat_alert_minutes INTEGER NOT NULL DEFAULT 0,
+  slow_threshold_ms INTEGER NOT NULL DEFAULT 5000,
+  last_repeat_alert_at INTEGER,
+  expired_notified_at INTEGER,
+  last_failure_kind TEXT
 );
 
 CREATE TABLE IF NOT EXISTS execution_logs (
@@ -105,6 +133,10 @@ CREATE TABLE IF NOT EXISTS execution_logs (
   trigger TEXT NOT NULL DEFAULT 'schedule',
   attempts INTEGER NOT NULL DEFAULT 1,
   finished_at INTEGER,
+  error_kind TEXT,
+  response_headers TEXT,
+  response_body TEXT,
+  body_truncated INTEGER NOT NULL DEFAULT 0,
   FOREIGN KEY(job_id) REFERENCES jobs(id) ON DELETE CASCADE
 );
 
@@ -125,9 +157,72 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
   applied_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS job_stats_daily (
+  job_id INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  total_runs INTEGER NOT NULL DEFAULT 0,
+  success_runs INTEGER NOT NULL DEFAULT 0,
+  failure_runs INTEGER NOT NULL DEFAULT 0,
+  response_sum_ms INTEGER NOT NULL DEFAULT 0,
+  response_count INTEGER NOT NULL DEFAULT 0,
+  status_counts TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(job_id, day)
+);
+
+CREATE TABLE IF NOT EXISTS incidents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  failure_kind TEXT,
+  http_status INTEGER,
+  error TEXT,
+  created_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS telegram_outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at INTEGER NOT NULL DEFAULT 0,
+  sent_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS usage_daily (
+  day TEXT PRIMARY KEY,
+  pings INTEGER NOT NULL DEFAULT 0,
+  retries INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS resource_metrics (
+  period_start INTEGER NOT NULL,
+  period_end INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  worker_requests INTEGER,
+  cpu_ms REAL,
+  subrequests INTEGER,
+  d1_rows_read INTEGER,
+  d1_rows_written INTEGER,
+  d1_storage_bytes INTEGER,
+  captured_at INTEGER NOT NULL,
+  PRIMARY KEY(period_start, period_end, source)
+);
+
 CREATE INDEX IF NOT EXISTS idx_jobs_schedule ON jobs(enabled, next_run_at, lease_until);
 CREATE INDEX IF NOT EXISTS idx_logs_job ON execution_logs(job_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_logs_cleanup ON execution_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_logs_status ON execution_logs(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_incidents_job ON incidents(job_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_outbox_due ON telegram_outbox(sent_at, next_attempt_at);
+CREATE INDEX IF NOT EXISTS idx_stats_day ON job_stats_daily(day);
 
 INSERT INTO schema_migrations (version, applied_at)
 VALUES ('${MIGRATION_VERSION}', ${Date.now()})
@@ -155,11 +250,37 @@ const ADDITIONS = {
     ["last_alert_at", "INTEGER"],
     ["down_since", "INTEGER"],
     ["last_missed_at", "INTEGER"],
+    ["schedule_mode", "TEXT NOT NULL DEFAULT 'interval'"],
+    ["schedule_config", "TEXT NOT NULL DEFAULT '{}'"],
+    ["schedule_start_at", "INTEGER"],
+    ["schedule_end_at", "INTEGER"],
+    ["jitter_seconds", "INTEGER NOT NULL DEFAULT 0"],
+    ["success_status_codes", "TEXT NOT NULL DEFAULT ''"],
+    ["capture_response_headers", "INTEGER NOT NULL DEFAULT 0"],
+    ["capture_response_body", "INTEGER NOT NULL DEFAULT 0"],
+    ["response_body_limit", "INTEGER NOT NULL DEFAULT 0"],
+    ["notify_offline", "INTEGER NOT NULL DEFAULT 1"],
+    ["notify_recovery", "INTEGER NOT NULL DEFAULT 1"],
+    ["notify_auth", "INTEGER NOT NULL DEFAULT 1"],
+    ["notify_timeout", "INTEGER NOT NULL DEFAULT 1"],
+    ["notify_slow", "INTEGER NOT NULL DEFAULT 0"],
+    ["notify_lifecycle", "INTEGER NOT NULL DEFAULT 1"],
+    ["notify_missed", "INTEGER NOT NULL DEFAULT 1"],
+    ["failure_threshold", "INTEGER NOT NULL DEFAULT 3"],
+    ["repeat_alert_minutes", "INTEGER NOT NULL DEFAULT 0"],
+    ["slow_threshold_ms", "INTEGER NOT NULL DEFAULT 5000"],
+    ["last_repeat_alert_at", "INTEGER"],
+    ["expired_notified_at", "INTEGER"],
+    ["last_failure_kind", "TEXT"],
   ],
   execution_logs: [
     ["trigger", "TEXT NOT NULL DEFAULT 'schedule'"],
     ["attempts", "INTEGER NOT NULL DEFAULT 1"],
     ["finished_at", "INTEGER"],
+    ["error_kind", "TEXT"],
+    ["response_headers", "TEXT"],
+    ["response_body", "TEXT"],
+    ["body_truncated", "INTEGER NOT NULL DEFAULT 0"],
   ],
 };
 
@@ -208,6 +329,9 @@ async function main() {
       added += 1;
     }
   }
+
+  // Indexes that reference columns added by ALTER TABLE must run afterwards.
+  runFile("CREATE INDEX IF NOT EXISTS idx_jobs_expiry ON jobs(enabled, schedule_end_at);");
 
   const after = listTables();
   console.log(`Migration complete. Added ${added} column(s).`);
