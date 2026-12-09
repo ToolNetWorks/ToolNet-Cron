@@ -1,6 +1,6 @@
 import { ApiError } from "./errors";
 
-const MAX_JSON_BYTES = 32 * 1024;
+const MAX_JSON_BYTES = 128 * 1024;
 
 export async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
   const contentLength = Number(request.headers.get("content-length") ?? "0");

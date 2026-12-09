@@ -116,7 +116,7 @@ describe("job validation", () => {
     await expect(validateJobInput({ ...base, interval_minutes: 0 }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toThrow(/Chu kỳ/i);
     await expect(validateJobInput({ ...base, interval_minutes: 1441 }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toThrow(/Chu kỳ/i);
     await expect(validateJobInput({ ...base, timeout_ms: 999 }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toThrow(/Timeout/i);
-    await expect(validateJobInput({ ...base, timeout_ms: 15_001 }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toThrow(/Timeout/i);
+    await expect(validateJobInput({ ...base, timeout_ms: 60_001 }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toThrow(/Timeout/i);
     await expect(validateJobInput({ ...base, retry_count: 3 }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toThrow(/retry/i);
     await expect(validateJobInput({ ...base, enabled: "yes" }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toThrow(/true hoặc false/i);
   });

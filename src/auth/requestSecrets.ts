@@ -16,14 +16,18 @@ function decode(value: string): Uint8Array {
   return Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
 }
 
-async function encryptionKey(env: Pick<Env, "JOB_ENCRYPTION_KEY">): Promise<CryptoKey> {
+async function importKey(raw: string | undefined): Promise<CryptoKey> {
   try {
-    const bytes = decode(env.JOB_ENCRYPTION_KEY ?? "");
+    const bytes = decode(raw ?? "");
     if (bytes.length !== 32) throw new Error();
     return await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]);
   } catch {
     throw new Error("Request encryption key is unavailable.");
   }
+}
+
+async function encryptionKey(env: Pick<Env, "JOB_ENCRYPTION_KEY">): Promise<CryptoKey> {
+  return importKey(env.JOB_ENCRYPTION_KEY);
 }
 
 export async function encryptRequest(env: Pick<Env, "JOB_ENCRYPTION_KEY">, request: StoredRequest): Promise<string> {
@@ -35,21 +39,47 @@ export async function encryptRequest(env: Pick<Env, "JOB_ENCRYPTION_KEY">, reque
   return `v1.${encode(iv)}.${encode(new Uint8Array(ciphertext))}`;
 }
 
+export async function decryptRequest(
+  env: Pick<Env, "JOB_ENCRYPTION_KEY" | "JOB_ENCRYPTION_KEY_PREVIOUS">,
+  encrypted: string,
+): Promise<StoredRequest> {
+  const [version, iv, ciphertext] = encrypted.split(".");
+  if (version !== "v1" || !iv || !ciphertext) {
+    throw new Error("Cannot decrypt request configuration.");
+  }
+  // Try the current key first, then the previous key so a rotation can roll
+  // forward without breaking jobs that still hold old ciphertext.
+  const candidates = [env.JOB_ENCRYPTION_KEY, env.JOB_ENCRYPTION_KEY_PREVIOUS].filter(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  );
+  let importedAny = false;
+  for (const candidate of candidates) {
+    let key: CryptoKey;
+    try {
+      key = await importKey(candidate);
+      importedAny = true;
+    } catch {
+      continue;
+    }
+    try {
+      const plaintext = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: decode(iv), additionalData: AAD }, key, decode(ciphertext),
+      );
+      return JSON.parse(new TextDecoder().decode(plaintext)) as StoredRequest;
+    } catch {
+      // Try the next key; only throw after every candidate fails.
+    }
+  }
+  throw new Error(importedAny
+    ? "Cannot decrypt request configuration."
+    : "Request encryption key is unavailable.");
+}
+
 export async function readStoredRequest(env: Pick<Env, "JOB_ENCRYPTION_KEY">, row: JobRow): Promise<StoredRequest> {
   if (!row.request_encrypted) {
     return { headers: parseStoredHeaders(row.headers), body: row.body, basicAuth: null };
   }
-  const key = await encryptionKey(env);
-  try {
-    const [version, iv, ciphertext] = row.request_encrypted.split(".");
-    if (version !== "v1" || !iv || !ciphertext) throw new Error();
-    const plaintext = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: decode(iv), additionalData: AAD }, key, decode(ciphertext),
-    );
-    return JSON.parse(new TextDecoder().decode(plaintext)) as StoredRequest;
-  } catch {
-    throw new Error("Cannot decrypt request configuration.");
-  }
+  return decryptRequest(env, row.request_encrypted);
 }
 
 export function requestHeaders(request: StoredRequest): Record<string, string> {
