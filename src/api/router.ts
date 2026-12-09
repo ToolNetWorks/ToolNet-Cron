@@ -18,6 +18,7 @@ import {
   listJobsHandler,
   listRunsHandler,
   runJobHandler,
+  testJobHandler,
   updateJobHandler,
 } from "./jobs";
 import { buildOverview } from "./overview";
@@ -121,6 +122,10 @@ async function routeApi(
     if (request.method === "GET") return listJobsHandler({ env, ctx });
     if (request.method === "POST") return createJobHandler({ env, ctx }, request);
     return methodNotAllowed("GET, POST");
+  }
+  if (pathname === "/api/jobs/test") {
+    if (request.method !== "POST") return methodNotAllowed("POST");
+    return testJobHandler({ env, ctx }, request);
   }
 
   const match = pathname.match(/^\/api\/jobs\/(\d+)(\/runs|\/run)?$/);

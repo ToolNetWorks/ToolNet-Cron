@@ -1,13 +1,19 @@
 export interface Env {
   DB: D1Database;
   ADMIN_TOKEN: string;
+  JOB_ENCRYPTION_KEY?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
   APP_VERSION?: string;
   DISPLAY_TIMEZONE?: string;
 }
 
-export type HttpMethod = "GET" | "HEAD" | "POST";
+export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS";
+export interface StoredRequest {
+  headers: Record<string, string>;
+  body: string | null;
+  basicAuth: { username: string; password: string } | null;
+}
 export type JobStatus = "pending" | "up" | "down";
 export type AlertState = "unknown" | "up" | "down";
 export type RunStatus = "success" | "failure";
@@ -41,6 +47,12 @@ export interface JobRow {
   last_alert_at: number | null;
   down_since: number | null;
   last_missed_at: number | null;
+  request_encrypted?: string | null;
+  body_format?: "raw" | "json";
+  timezone?: string;
+  success_on_redirect?: number;
+  retry_unsafe_methods?: number;
+  notifications_enabled?: number;
 }
 
 export interface RunRow {
@@ -56,7 +68,7 @@ export interface RunRow {
   finished_at: number | null;
 }
 
-export interface JobConfig {
+export interface JobConfig extends StoredRequest {
   name: string;
   url: string;
   method: HttpMethod;
@@ -66,19 +78,14 @@ export interface JobConfig {
   timeoutMs: number;
   retryCount: number;
   enabled: boolean;
+  bodyFormat: "raw" | "json";
+  timezone: string;
+  successOnRedirect: boolean;
+  retryUnsafeMethods: boolean;
+  notificationsEnabled: boolean;
 }
 
-export interface JobInput {
-  name: string;
-  url: string;
-  method: HttpMethod;
-  headers: Record<string, string>;
-  body: string | null;
-  intervalMinutes: number;
-  timeoutMs: number;
-  retryCount: number;
-  enabled: boolean;
-}
+export type JobInput = JobConfig;
 
 export interface PingResult {
   success: boolean;
@@ -128,11 +135,18 @@ export interface JobSummaryDto {
   last_error: string | null;
   created_at: number;
   updated_at: number;
+  body_format: "raw" | "json";
+  timezone: string;
+  success_on_redirect: boolean;
+  retry_unsafe_methods: boolean;
+  notifications_enabled: boolean;
 }
 
 export interface JobDetailDto extends JobSummaryDto {
-  headers: Record<string, string>;
+  headers: Record<string, string | null>;
   body: string | null;
+  body_saved: boolean;
+  basic_auth: { username: string; password: null } | null;
 }
 
 export interface RunDto {

@@ -16,7 +16,7 @@ import { dirname, resolve } from "node:path";
 import process from "node:process";
 
 const DATABASE = "toolnet-cron-db";
-const MIGRATION_VERSION = "2026-12-06-toolnet-cron-v1";
+const MIGRATION_VERSION = "2026-12-09-advanced-requests";
 const WRANGLER = resolve("node_modules/.bin/wrangler");
 const TMP_SQL = "/tmp/opencode/toolnet-cron-migration.sql";
 const CHECK_ONLY = process.argv.includes("--check");
@@ -136,6 +136,12 @@ ON CONFLICT(version) DO NOTHING;
 
 const ADDITIONS = {
   jobs: [
+    ["request_encrypted", "TEXT"],
+    ["body_format", "TEXT NOT NULL DEFAULT 'raw'"],
+    ["timezone", "TEXT NOT NULL DEFAULT 'Asia/Ho_Chi_Minh'"],
+    ["success_on_redirect", "INTEGER NOT NULL DEFAULT 1"],
+    ["retry_unsafe_methods", "INTEGER NOT NULL DEFAULT 0"],
+    ["notifications_enabled", "INTEGER NOT NULL DEFAULT 1"],
     ["headers", "TEXT NOT NULL DEFAULT '{}'"],
     ["body", "TEXT"],
     ["timeout_ms", "INTEGER NOT NULL DEFAULT 10000"],

@@ -1,4 +1,5 @@
 import { MAX_JOBS, MAX_RUNS_LIMIT } from "../config";
+import { encryptRequest, readStoredRequest, requestHeaders } from "../auth/requestSecrets";
 import {
   claimManualJob,
   countJobs,
@@ -7,15 +8,17 @@ import {
   getJobById,
   listJobs,
   persistOutcomes,
+  releaseJobLease,
   updateJob,
 } from "../db/jobs";
 import { toJobDetailDto, toJobSummaryDto, toRunDto } from "../db/mappers";
 import { listRuns } from "../db/runs";
 import { resolvePublicHost } from "../http/dns";
+import { pingUrl } from "../http/ping";
 import { validateJobInput, ValidationError } from "../http/validation";
 import { executeJob } from "../scheduler/execution";
 import { notifyLifecycle, notifyOutcome } from "../telegram/notify";
-import type { Env } from "../types";
+import type { Env, JobRow, PingResult } from "../types";
 import { readJsonObject } from "./body";
 import { ApiError, jsonResponse } from "./errors";
 
@@ -34,7 +37,7 @@ export async function getJobHandler({ env }: Context, id: number): Promise<Respo
   if (!job) {
     throw new ApiError(404, "Không tìm thấy job.", "job_not_found");
   }
-  return jsonResponse({ ok: true, job: toJobDetailDto(job) });
+  return jsonResponse({ ok: true, job: toJobDetailDto(job, await readStoredRequest(env, job)) });
 }
 
 export async function createJobHandler({ env }: Context, request: Request): Promise<Response> {
@@ -45,8 +48,13 @@ export async function createJobHandler({ env }: Context, request: Request): Prom
   }
 
   const input = await validateJobInput(payload, { resolveUrl: resolvePublicHost });
-  const job = await createJob(env.DB, input, Date.now());
-  return jsonResponse({ ok: true, job: toJobDetailDto(job) }, 201);
+  const encrypted = await encryptRequest(env, {
+    headers: input.headers,
+    body: input.body,
+    basicAuth: input.basicAuth,
+  });
+  const job = await createJob(env.DB, input, Date.now(), encrypted);
+  return jsonResponse({ ok: true, job: toJobDetailDto(job, input) }, 201);
 }
 
 export async function updateJobHandler(
@@ -60,13 +68,20 @@ export async function updateJobHandler(
   }
 
   const payload = await readJsonObject(request);
+  const existingRequest = await readStoredRequest(env, existing);
   const rawUrl = payload.url;
   const urlChanged = typeof rawUrl === "string" && rawUrl.trim() !== existing.url;
   const input = await validateJobInput(payload, {
     existing,
+    existingRequest,
     resolveUrl: urlChanged ? resolvePublicHost : undefined,
   });
-  const updated = await updateJob(env.DB, existing, input, Date.now());
+  const encrypted = await encryptRequest(env, {
+    headers: input.headers,
+    body: input.body,
+    basicAuth: input.basicAuth,
+  });
+  const updated = await updateJob(env.DB, existing, input, Date.now(), encrypted);
 
   if (existing.enabled === 1 && updated.enabled === 0) {
     ctx.waitUntil(notifyLifecycle(env, updated, "disabled"));
@@ -74,7 +89,7 @@ export async function updateJobHandler(
     ctx.waitUntil(notifyLifecycle(env, updated, "enabled"));
   }
 
-  return jsonResponse({ ok: true, job: toJobDetailDto(updated) });
+  return jsonResponse({ ok: true, job: toJobDetailDto(updated, input) });
 }
 
 export async function deleteJobHandler({ env, ctx }: Context, id: number): Promise<Response> {
@@ -122,6 +137,87 @@ export async function runJobHandler({ env, ctx }: Context, id: number): Promise<
       finished_at: outcome.finishedAt,
     },
     job: fresh ? toJobSummaryDto(fresh) : null,
+  });
+}
+
+/**
+ * Tests an unsaved request configuration. It never writes job or execution
+ * history, never sends alerts and never retries unsafe methods by default.
+ */
+export async function testJobHandler({ env }: Context, request: Request): Promise<Response> {
+  const payload = await readJsonObject(request);
+  let existing: JobRow | null = null;
+  if (payload.id !== undefined) {
+    const id = Number(payload.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new ValidationError("ID job không hợp lệ.");
+    }
+    existing = await getJobById(env.DB, id);
+    if (!existing) {
+      throw new ApiError(404, "Không tìm thấy job.", "job_not_found");
+    }
+  }
+
+  const existingRequest = existing ? await readStoredRequest(env, existing) : undefined;
+  const input = await validateJobInput(payload, {
+    existing: existing ?? undefined,
+    existingRequest,
+    resolveUrl: resolvePublicHost,
+  });
+
+  // Reuse the same lease as scheduler/Run Now so a test cannot overlap a
+  // scheduled execution of the same job. No config or history is written.
+  let leaseToken: string | null = null;
+  if (existing) {
+    const token = crypto.randomUUID();
+    const claimed = await claimManualJob(env.DB, existing.id, Date.now(), token);
+    if (!claimed) {
+      throw new ApiError(409, "Job đang được chạy. Vui lòng thử lại sau.", "job_locked", {
+        "retry-after": "5",
+      });
+    }
+    leaseToken = token;
+  }
+
+  const startedAt = Date.now();
+  let ping: PingResult;
+  try {
+    ping = await pingUrl(
+      {
+        url: input.url,
+        method: input.method,
+        headers: requestHeaders({
+          headers: input.headers,
+          body: input.body,
+          basicAuth: input.basicAuth,
+        }),
+        body: input.body,
+        timeoutMs: input.timeoutMs,
+        retryCount: input.retryCount,
+        successOnRedirect: input.successOnRedirect,
+        retryUnsafeMethods: input.retryUnsafeMethods,
+      },
+      { resolveUrl: resolvePublicHost },
+    );
+  } finally {
+    if (existing && leaseToken) {
+      await releaseJobLease(env.DB, existing.id, leaseToken, Date.now());
+    }
+  }
+
+  return jsonResponse({
+    ok: true,
+    test: {
+      success: ping.success,
+      http_status: ping.statusCode,
+      response_ms: ping.responseMs,
+      error: ping.error,
+      attempts: ping.attempts,
+      method: input.method,
+      url: input.url,
+      started_at: startedAt,
+      finished_at: Date.now(),
+    },
   });
 }
 

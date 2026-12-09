@@ -11,6 +11,7 @@ import { notifyMissed, notifyOutcome } from "../telegram/notify";
 import type { Env } from "../types";
 import { maybeCleanup } from "./cleanup";
 import { executeJob } from "./execution";
+import { encryptLegacyRequests } from "../db/requestMigration";
 import {
   isMissedRun,
   isSchedulerActive,
@@ -37,11 +38,20 @@ export async function runScheduler(env: Env, now: number = Date.now()): Promise<
   // Write the heartbeat before doing work. If this tick crashes later, the
   // next tick can still tell that the scheduler itself is running.
   await setSetting(env.DB, "scheduler_last_tick", String(now));
+  try {
+    await encryptLegacyRequests(env);
+  } catch (error) {
+    // A missing/rotated key must not stop existing jobs from running.
+    console.warn(JSON.stringify({
+      event: "request_encryption_failed",
+      name: error instanceof Error ? error.name : "unknown",
+    }));
+  }
 
   const dueRows = await listDueJobs(env.DB, now, MAX_JOBS_PER_TICK);
   const dueJobs: DueJob[] = dueRows.map((job) => ({
     job,
-    missed: telegramEnabled &&
+    missed: telegramEnabled && job.notifications_enabled !== 0 &&
       isMissedRun(job.next_run_at, now, active) &&
       shouldSendMissedAlert(job.last_missed_at, now),
   }));

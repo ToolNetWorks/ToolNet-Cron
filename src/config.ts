@@ -1,4 +1,4 @@
-export const APP_VERSION = "1.0.0";
+export const APP_VERSION = "1.1.0";
 
 export const SESSION_COOKIE = "tnc_admin";
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;

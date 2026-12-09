@@ -112,7 +112,7 @@ describe("job validation", () => {
   it("rejects invalid names, methods, intervals, timeouts and retries", async () => {
     const base = { name: "API", url: "https://example.com/" };
     await expect(validateJobInput({ ...base, name: " " }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toBeInstanceOf(ValidationError);
-    await expect(validateJobInput({ ...base, method: "DELETE" }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toThrow(/GET, HEAD/i);
+    await expect(validateJobInput({ ...base, method: "TRACE" }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toThrow(/GET, HEAD/i);
     await expect(validateJobInput({ ...base, interval_minutes: 0 }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toThrow(/Chu kỳ/i);
     await expect(validateJobInput({ ...base, interval_minutes: 1441 }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toThrow(/Chu kỳ/i);
     await expect(validateJobInput({ ...base, timeout_ms: 999 }, { resolveUrl: RESOLVE_PUBLIC })).rejects.toThrow(/Timeout/i);
@@ -144,6 +144,102 @@ describe("job validation", () => {
         { resolveUrl: async () => ["10.1.2.3"] },
       ),
     ).rejects.toThrow(/nội bộ/i);
+  });
+
+  it("accepts every supported HTTP method", async () => {
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      const input = await validateJobInput(
+        { name: method, url: "https://example.com/", method },
+        { resolveUrl: RESOLVE_PUBLIC },
+      );
+      expect(input.method).toBe(method);
+    }
+  });
+
+  it("supports Basic Auth and rejects mixing it with Authorization", async () => {
+    const input = await validateJobInput(
+      {
+        name: "Basic",
+        url: "https://example.com/",
+        basic_auth: { username: "admin", password: "secret" },
+      },
+      { resolveUrl: RESOLVE_PUBLIC },
+    );
+    expect(input.basicAuth).toEqual({ username: "admin", password: "secret" });
+
+    await expect(
+      validateJobInput(
+        {
+          name: "Conflict",
+          url: "https://example.com/",
+          basic_auth: { username: "admin", password: "secret" },
+          headers: { Authorization: "Bearer token" },
+        },
+        { resolveUrl: RESOLVE_PUBLIC },
+      ),
+    ).rejects.toThrow(/Basic Auth hoặc header Authorization/i);
+  });
+
+  it("keeps masked sensitive headers and the saved password", async () => {
+    const existing = existingJob({
+      headers: '{"Authorization":"Bearer stored","X-Admin-Token":"admin-secret"}',
+      body: '{"saved":true}',
+    });
+    const input = await validateJobInput(
+      {
+        name: "Existing API",
+        url: existing.url,
+        method: "POST",
+        headers: { Authorization: null, "X-Admin-Token": null },
+      },
+      { existing, resolveUrl: RESOLVE_PUBLIC },
+    );
+    expect(input.headers).toEqual({
+      Authorization: "Bearer stored",
+      "X-Admin-Token": "admin-secret",
+    });
+    expect(input.body).toBe('{"saved":true}');
+  });
+
+  it("validates JSON bodies, adds Content-Type and defaults to Vietnam time", async () => {
+    const input = await validateJobInput(
+      {
+        name: "JSON",
+        url: "https://example.com/",
+        method: "POST",
+        body_format: "json",
+        body: '{"tick":true}',
+      },
+      { resolveUrl: RESOLVE_PUBLIC },
+    );
+    expect(input.bodyFormat).toBe("json");
+    expect(input.headers["Content-Type"]).toBe("application/json");
+    expect(input.timezone).toBe("Asia/Ho_Chi_Minh");
+    expect(input.successOnRedirect).toBe(true);
+    expect(input.retryUnsafeMethods).toBe(false);
+    expect(input.notificationsEnabled).toBe(true);
+
+    await expect(
+      validateJobInput(
+        {
+          name: "Bad JSON",
+          url: "https://example.com/",
+          method: "POST",
+          body_format: "json",
+          body: "{broken",
+        },
+        { resolveUrl: RESOLVE_PUBLIC },
+      ),
+    ).rejects.toThrow(/JSON hợp lệ/i);
+  });
+
+  it("rejects invalid timezones", async () => {
+    await expect(
+      validateJobInput(
+        { name: "Zone", url: "https://example.com/", timezone: "Mars/Olympus" },
+        { resolveUrl: RESOLVE_PUBLIC },
+      ),
+    ).rejects.toThrow(/Timezone/i);
   });
 
   it("enforces the body byte limit", async () => {

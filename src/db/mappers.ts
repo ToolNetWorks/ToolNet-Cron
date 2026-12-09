@@ -5,8 +5,10 @@ import type {
   JobSummaryDto,
   RunDto,
   RunRow,
+  StoredRequest,
 } from "../types";
 import { parseStoredHeaders } from "../http/headers";
+import { isSensitiveHeader } from "../auth/requestSecrets";
 
 function jobStatus(row: JobRow): JobStatus {
   if (row.status === "up" || row.status === "down") {
@@ -44,14 +46,21 @@ export function toJobSummaryDto(row: JobRow): JobSummaryDto {
     last_error: row.last_error,
     created_at: row.created_at,
     updated_at: row.updated_at,
+    body_format: row.body_format ?? "raw",
+    timezone: row.timezone ?? "Asia/Ho_Chi_Minh",
+    success_on_redirect: row.success_on_redirect !== 0,
+    retry_unsafe_methods: row.retry_unsafe_methods === 1,
+    notifications_enabled: row.notifications_enabled !== 0,
   };
 }
 
-export function toJobDetailDto(row: JobRow): JobDetailDto {
+export function toJobDetailDto(row: JobRow, request: StoredRequest = { headers: parseStoredHeaders(row.headers), body: row.body, basicAuth: null }): JobDetailDto {
   return {
     ...toJobSummaryDto(row),
-    headers: parseStoredHeaders(row.headers),
-    body: row.body,
+    headers: Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name, isSensitiveHeader(name) ? null : value])),
+    body: null,
+    body_saved: request.body !== null,
+    basic_auth: request.basicAuth ? { username: request.basicAuth.username, password: null } : null,
   };
 }
 

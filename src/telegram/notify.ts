@@ -18,7 +18,7 @@ export async function notifyOutcome(env: Env, outcome: ExecutionOutcome): Promis
   if (!outcome.allowAlert || !outcome.alert.send) {
     return null;
   }
-  const zone = timezone(env);
+  const zone = outcome.job.timezone ?? timezone(env);
   const text = outcome.alert.kind === "recovery"
     ? recoveryMessage(outcome.job, outcome.ping, outcome.alert.downDurationMs, zone)
     : offlineMessage(outcome.job, outcome.ping, zone);
@@ -30,7 +30,8 @@ export async function notifyLifecycle(
   job: JobRow,
   event: LifecycleEvent,
 ): Promise<TelegramSendResult | null> {
-  return sendTelegramMessage(env, lifecycleMessage(job, event, timezone(env)));
+  if (job.notifications_enabled === 0) return null;
+  return sendTelegramMessage(env, lifecycleMessage(job, event, job.timezone ?? timezone(env)));
 }
 
 export async function notifyMissed(
@@ -39,7 +40,8 @@ export async function notifyMissed(
   dueAt: number,
   now: number,
 ): Promise<TelegramSendResult | null> {
-  return sendTelegramMessage(env, missedScheduleMessage(job, dueAt, now, timezone(env)));
+  if (job.notifications_enabled === 0) return null;
+  return sendTelegramMessage(env, missedScheduleMessage(job, dueAt, now, job.timezone ?? timezone(env)));
 }
 
 export async function notifyTest(env: Env): Promise<TelegramSendResult> {

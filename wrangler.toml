@@ -19,7 +19,7 @@ database_name = "toolnet-cron-db"
 database_id = "08de6afe-4776-47d1-9187-69a1609a410f"
 
 [vars]
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 DISPLAY_TIMEZONE = "Asia/Ho_Chi_Minh"
 
 # Dashboard assets are imported as text and served by the Worker itself.

@@ -515,49 +515,249 @@
     }
   }
 
+  function isSensitiveName(name) {
+    return /(^|[-_])(authorization|proxy-authorization|cookie|token|secret|password|credential|api[-_]?key|access[-_]?key|private[-_]?key|admin[-_]?token)([-_]|$)/i.test(String(name || "").trim());
+  }
+
+  function findHeaderName(headers, wanted) {
+    var lower = wanted.toLowerCase();
+    return Object.keys(headers || {}).find(function (name) {
+      return name.toLowerCase() === lower;
+    }) || "";
+  }
+
+  function headerRowMarkup(name, value, masked) {
+    var sensitive = isSensitiveName(name);
+    return (
+      '<div class="header-row" data-header-row>' +
+        '<input class="input header-name" maxlength="120" placeholder="X-Admin-Token" value="' + esc(name || "") + '" spellcheck="false">' +
+        '<input class="input header-value" type="' + (sensitive ? "password" : "text") + '" maxlength="1024" placeholder="' + (masked ? "•••••• (đã lưu)" : "Giá trị") + '" value="' + esc(masked ? "" : value || "") + '" data-masked="' + (masked ? "1" : "0") + '" spellcheck="false" autocomplete="off">' +
+        '<button class="header-remove" type="button" data-remove-header title="Xóa header" aria-label="Xóa header">×</button>' +
+      "</div>"
+    );
+  }
+
+  function shellTokens(input) {
+    var tokens = [];
+    var current = "";
+    var quote = null;
+    var escaped = false;
+    var started = false;
+    for (var i = 0; i < input.length; i += 1) {
+      var ch = input.charAt(i);
+      if (escaped) {
+        current += ch;
+        escaped = false;
+        started = true;
+      } else if (ch === "\\" && quote !== "'") {
+        escaped = true;
+        started = true;
+      } else if (quote) {
+        if (ch === quote) quote = null;
+        else current += ch;
+        started = true;
+      } else if (ch === "'" || ch === '"') {
+        quote = ch;
+        started = true;
+      } else if (/\s/.test(ch)) {
+        if (started) {
+          tokens.push(current);
+          current = "";
+          started = false;
+        }
+      } else {
+        current += ch;
+        started = true;
+      }
+    }
+    if (started) tokens.push(current);
+    return tokens;
+  }
+
+  function parseCurlCommand(text) {
+    var tokens = shellTokens(String(text || "").replace(/\\\r?\n/g, " "));
+    if (tokens.length === 0 || tokens[0].toLowerCase() !== "curl") {
+      throw new Error("Chuỗi cURL phải bắt đầu bằng curl.");
+    }
+    var result = { url: "", method: "", headers: [], body: null, basicAuth: null, bodyFormat: null };
+    var dataParts = [];
+    for (var i = 1; i < tokens.length; i += 1) {
+      var token = tokens[i];
+      if (token === "-X" || token === "--request") {
+        result.method = (tokens[++i] || "").toUpperCase();
+      } else if (token === "-H" || token === "--header") {
+        var header = tokens[++i] || "";
+        var colon = header.indexOf(":");
+        if (colon > 0) {
+          result.headers.push([header.slice(0, colon).trim(), header.slice(colon + 1).trim()]);
+        }
+      } else if (token === "-d" || token === "--data" || token === "--data-raw" || token === "--data-binary" || token === "--data-urlencode") {
+        dataParts.push(tokens[++i] || "");
+      } else if (token === "--json") {
+        dataParts.push(tokens[++i] || "");
+        result.bodyFormat = "json";
+      } else if (token === "-u" || token === "--user") {
+        var credentials = tokens[++i] || "";
+        var split = credentials.indexOf(":");
+        result.basicAuth = split === -1
+          ? { username: credentials, password: "" }
+          : { username: credentials.slice(0, split), password: credentials.slice(split + 1) };
+      } else if (token === "--url") {
+        result.url = tokens[++i] || "";
+      } else if (token === "-b" || token === "--cookie") {
+        result.headers.push(["Cookie", tokens[++i] || ""]);
+      } else if (token === "-A" || token === "--user-agent") {
+        result.headers.push(["User-Agent", tokens[++i] || ""]);
+      } else if (token === "-e" || token === "--referer") {
+        result.headers.push(["Referer", tokens[++i] || ""]);
+      } else if (token === "-L" || token === "--location" || token === "-k" || token === "--insecure" || token === "-s" || token === "--silent" || token === "-S" || token === "--show-error" || token === "-i" || token === "--include" || token === "--compressed") {
+        // Flags intentionally ignored: redirects are never followed automatically.
+      } else if (token === "--connect-timeout" || token === "--max-time" || token === "-m") {
+        i += 1;
+      } else if (token.charAt(0) !== "-" && !result.url) {
+        result.url = token;
+      }
+    }
+    if (dataParts.length > 0) {
+      result.body = dataParts.join("&");
+      if (!result.method) result.method = "POST";
+      if (result.bodyFormat !== "json" && /^\s*[\{\[]/.test(result.body)) result.bodyFormat = "json";
+    }
+    if (!result.url) {
+      throw new Error("Không tìm thấy URL trong chuỗi cURL.");
+    }
+    return result;
+  }
+
   function openEditor(job) {
     var editing = Boolean(job);
-    var headersText = job && job.headers ? JSON.stringify(job.headers, null, 2) : "{}";
-    var bodyValue = job && job.body ? job.body : "";
     var method = job ? job.method : "GET";
     var interval = job ? job.interval_minutes : 5;
     var timeout = job ? job.timeout_ms : 10000;
     var retry = job ? job.retry_count : 0;
     var enabled = job ? job.enabled : true;
+    var headers = job && job.headers ? job.headers : {};
+    var bodySaved = job ? Boolean(job.body_saved) : false;
+    var basic = job && job.basic_auth ? job.basic_auth : null;
+    var bodyFormat = job ? job.body_format : "raw";
+    var timezone = job ? job.timezone : "Asia/Ho_Chi_Minh";
+    var notifications = job ? job.notifications_enabled : true;
+    var successOnRedirect = job ? job.success_on_redirect : true;
+    var retryUnsafe = job ? job.retry_unsafe_methods : false;
+    var authHeader = findHeaderName(headers, "Authorization");
+    var authMode = basic ? "basic" : "none";
+    if (!basic && authHeader) {
+      authMode = /^Bearer\s/i.test(headers[authHeader] || "") ? "bearer" : "authorization";
+    } else if (!basic && findHeaderName(headers, "X-Admin-Token")) {
+      authMode = "admin";
+    } else if (!basic && findHeaderName(headers, "X-API-Key")) {
+      authMode = "apikey";
+    }
+
+    var headerRows = Object.keys(headers).map(function (name) {
+      return headerRowMarkup(name, headers[name], headers[name] === null);
+    }).join("");
+
+    var methods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+    var zones = ["Asia/Ho_Chi_Minh", "UTC", "Asia/Tokyo", "Asia/Singapore", "Asia/Bangkok", "Europe/London", "America/New_York"];
+    if (zones.indexOf(timezone) === -1) zones.push(timezone);
 
     var modal = openModal(
       '<div class="modal-head">' +
-        "<div><h2>" + (editing ? "Sửa job" : "Tạo job mới") + "</h2><p>" + (editing ? "Cập nhật cấu hình ping và lịch chạy." : "Thêm một URL công khai để bắt đầu giám sát.") + "</p></div>" +
+        "<div><h2>" + (editing ? "Sửa job" : "Tạo job mới") + "</h2><p>" + (editing ? "Cập nhật cấu hình request và lịch chạy." : "Cấu hình request, xác thực và lịch chạy.") + "</p></div>" +
         '<button class="modal-close" type="button" data-close aria-label="Đóng">×</button>' +
       "</div>" +
       '<form id="job-form">' +
+        '<div class="editor-tabs" role="tablist" aria-label="Cấu hình job">' +
+          '<button class="editor-tab is-active" type="button" role="tab" data-editor-tab="general" aria-selected="true">General</button>' +
+          '<button class="editor-tab" type="button" role="tab" data-editor-tab="notifications" aria-selected="false">Notifications</button>' +
+          '<button class="editor-tab" type="button" role="tab" data-editor-tab="advanced" aria-selected="false">Advanced</button>' +
+        "</div>" +
         '<div class="modal-body">' +
-          '<div class="form-grid">' +
-            '<label class="field span-2"><span class="field-label">Tên job</span><input class="input" id="job-name" maxlength="80" placeholder="Ví dụ: API thanh toán" value="' + esc(job ? job.name : "") + '" required></label>' +
-            '<label class="field span-2"><span class="field-label">URL công khai</span><input class="input" id="job-url" type="url" maxlength="2048" placeholder="https://api.example.com/health" value="' + esc(job ? job.url : "") + '" required><span class="field-hint">Chỉ http/https. Chặn localhost, IP nội bộ và cổng dịch vụ nguy hiểm.</span></label>' +
-            '<label class="field"><span class="field-label">Phương thức</span><select class="select" id="job-method">' +
-              '<option value="GET"' + (method === "GET" ? " selected" : "") + ">GET</option>" +
-              '<option value="HEAD"' + (method === "HEAD" ? " selected" : "") + ">HEAD</option>" +
-              '<option value="POST"' + (method === "POST" ? " selected" : "") + ">POST</option>" +
-            "</select></label>" +
-            '<label class="field"><span class="field-label">Chu kỳ (phút)</span><input class="input" id="job-interval" type="number" min="1" max="1440" step="1" value="' + esc(interval) + '" required></label>' +
-            '<div class="chips span-2">' +
-              [1, 5, 10, 15, 30, 60, 360, 1440].map(function (value) {
-                return '<button class="chip" type="button" data-interval="' + value + '">' + (value < 60 ? value + " phút" : value === 60 ? "1 giờ" : value === 360 ? "6 giờ" : value === 1440 ? "24 giờ" : value + " phút") + "</button>";
-              }).join("") +
+          '<div class="editor-panel" data-editor-panel="general">' +
+            '<div class="form-grid">' +
+              '<label class="field span-2"><span class="field-label">Tên job</span><input class="input" id="job-name" maxlength="80" placeholder="Ví dụ: Scheduler Tick API" value="' + esc(job ? job.name : "") + '" required></label>' +
+              '<label class="field span-2"><span class="field-label">URL công khai</span><input class="input" id="job-url" type="url" maxlength="2048" placeholder="https://api.example.com/scheduler/tick" value="' + esc(job ? job.url : "") + '" required><span class="field-hint">Chỉ http/https. Chặn localhost, IP nội bộ và cổng dịch vụ nguy hiểm (SSRF).</span></label>' +
+              '<label class="field"><span class="field-label">Phương thức</span><select class="select" id="job-method">' +
+                methods.map(function (value) {
+                  return '<option value="' + value + '"' + (method === value ? " selected" : "") + ">" + value + "</option>";
+                }).join("") +
+              "</select></label>" +
+              '<label class="field"><span class="field-label">Chu kỳ (phút)</span><input class="input" id="job-interval" type="number" min="1" max="1440" step="1" value="' + esc(interval) + '" required></label>' +
+              '<div class="chips span-2">' +
+                [1, 5, 10, 15, 30, 60, 360, 1440].map(function (value) {
+                  return '<button class="chip" type="button" data-interval="' + value + '">' + (value < 60 ? value + " phút" : value === 60 ? "1 giờ" : value === 360 ? "6 giờ" : value === 1440 ? "24 giờ" : value + " phút") + "</button>";
+                }).join("") +
+              "</div>" +
+              '<label class="field"><span class="field-label">Timezone</span><select class="select" id="job-timezone">' +
+                zones.map(function (zone) {
+                  return '<option value="' + esc(zone) + '"' + (timezone === zone ? " selected" : "") + ">" + esc(zone) + "</option>";
+                }).join("") +
+              "</select><span class=\"field-hint\">Mặc định Asia/Ho_Chi_Minh.</span></label>" +
+              '<div class="switch-row"><div class="switch-copy"><strong>Bật job ngay</strong><span>Đưa job vào lịch ping tự động.</span></div><label class="switch"><input type="checkbox" id="job-enabled"' + (enabled ? " checked" : "") + '><span class="switch-track"></span></label></div>' +
             "</div>" +
-            '<label class="field"><span class="field-label">Timeout (ms)</span><input class="input" id="job-timeout" type="number" min="1000" max="15000" step="500" value="' + esc(timeout) + '" required></label>' +
-            '<label class="field"><span class="field-label">Retry khi lỗi</span><select class="select" id="job-retry">' +
-              [0, 1, 2].map(function (value) {
-                return '<option value="' + value + '"' + (retry === value ? " selected" : "") + ">" + value + " lần</option>";
-              }).join("") +
-            "</select></label>" +
-            '<div class="form-section span-2">' +
-              '<div class="section-label">' + iconSettings() + " Tùy chọn nâng cao</div>" +
-              '<label class="field"><span class="field-label">Custom headers (JSON)</span><textarea class="textarea" id="job-headers" spellcheck="false" placeholder=\'{"Authorization":"Bearer ..."}\'>' + esc(headersText) + "</textarea><span class=\"field-hint\">Tối đa 20 header. Không cho phép Host, Content-Length, Connection…</span></label>" +
+          "</div>" +
+          '<div class="editor-panel is-hidden" data-editor-panel="notifications">' +
+            '<div class="switch-row"><div class="switch-copy"><strong>Gửi cảnh báo Telegram</strong><span>Offline, phục hồi và bỏ lỡ lịch cho job này.</span></div><label class="switch"><input type="checkbox" id="job-notifications"' + (notifications ? " checked" : "") + '><span class="switch-track"></span></label></div>' +
+            '<div class="advanced-note">Tắt thông báo chỉ ảnh hưởng job này. Telegram Secrets và các job khác không thay đổi.</div>' +
+          "</div>" +
+          '<div class="editor-panel is-hidden" data-editor-panel="advanced">' +
+            '<div class="form-grid">' +
+              '<label class="field"><span class="field-label">Timeout (ms)</span><input class="input" id="job-timeout" type="number" min="1000" max="15000" step="500" value="' + esc(timeout) + '" required><span class="field-hint">Tối đa 15 giây mỗi lần thử.</span></label>' +
+              '<label class="field"><span class="field-label">Retry khi lỗi</span><select class="select" id="job-retry">' +
+                [0, 1, 2].map(function (value) {
+                  return '<option value="' + value + '"' + (retry === value ? " selected" : "") + ">" + value + " lần</option>";
+                }).join("") +
+              "</select></label>" +
+              '<div class="span-2 option-list">' +
+                '<label class="check-row"><input type="checkbox" id="job-success-redirect"' + (successOnRedirect ? " checked" : "") + '><span><strong>HTTP 3xx là thành công</strong><small>Không tự động follow redirect. Request dừng ở response 3xx.</small></span></label>' +
+                '<label class="check-row"><input type="checkbox" id="job-retry-unsafe"' + (retryUnsafe ? " checked" : "") + '><span><strong>Cho phép retry request thay đổi dữ liệu</strong><small>Mặc định chỉ GET/HEAD được retry. POST/PUT/PATCH/DELETE không retry nếu chưa bật.</small></span></label>' +
+              "</div>" +
+              '<div class="form-section span-2">' +
+                '<div class="section-label">' + iconSettings() + " Authentication</div>" +
+                '<label class="field"><span class="field-label">Kiểu xác thực</span><select class="select" id="job-auth-mode">' +
+                  '<option value="none"' + (authMode === "none" ? " selected" : "") + ">Không dùng</option>" +
+                  '<option value="basic"' + (authMode === "basic" ? " selected" : "") + ">HTTP Basic Auth</option>" +
+                  '<option value="bearer"' + (authMode === "bearer" ? " selected" : "") + ">Bearer Token (Authorization)</option>" +
+                  '<option value="authorization"' + (authMode === "authorization" ? " selected" : "") + ">Authorization tùy chỉnh</option>" +
+                  '<option value="admin"' + (authMode === "admin" ? " selected" : "") + ">X-Admin-Token</option>" +
+                  '<option value="apikey"' + (authMode === "apikey" ? " selected" : "") + ">X-API-Key</option>" +
+                  '<option value="content-type"' + (authMode === "content-type" ? " selected" : "") + ">Content-Type</option>" +
+                "</select><span class=\"field-hint\">Token, mật khẩu và API key được mã hóa trong D1 và không hiển thị lại.</span></label>" +
+                '<div class="auth-box' + (authMode === "basic" ? "" : " is-hidden") + '" id="job-basic-box">' +
+                  '<label class="field"><span class="field-label">Basic username</span><input class="input" id="job-basic-user" maxlength="256" autocomplete="off" value="' + esc(basic ? basic.username : "") + '"></label>' +
+                  '<label class="field"><span class="field-label">Basic password</span><input class="input" id="job-basic-pass" type="password" maxlength="1024" autocomplete="new-password" placeholder="' + (basic && basic.password === null ? "•••••• (đã lưu)" : "") + '"></label>' +
+                "</div>" +
+              "</div>" +
+              '<div class="form-section span-2">' +
+                '<div class="section-label">' + iconSettings() + " Custom headers</div>" +
+                '<div class="header-editor" id="job-headers">' + headerRows + "</div>" +
+                '<button class="btn btn-ghost btn-sm header-add" type="button" id="job-add-header">+ Thêm header</button>' +
+                '<span class="field-hint">Tối đa 20 header. Hỗ trợ Authorization, X-Admin-Token, X-API-Key, Content-Type… Không cho phép Host, Content-Length, Connection.</span>' +
+              "</div>" +
+              '<div class="form-section span-2" id="job-body-field">' +
+                '<div class="section-label">' + iconSettings() + " Request body</div>" +
+                '<div class="body-toolbar">' +
+                  '<label class="field"><span class="field-label">Định dạng</span><select class="select" id="job-body-format">' +
+                    '<option value="raw"' + (bodyFormat === "raw" ? " selected" : "") + ">Raw Text</option>" +
+                    '<option value="json"' + (bodyFormat === "json" ? " selected" : "") + ">JSON</option>" +
+                  "</select></label>" +
+                  (bodySaved ? '<label class="check-row compact"><input type="checkbox" id="job-body-clear"><span>Xóa body đã lưu</span></label>' : "") +
+                "</div>" +
+                '<textarea class="textarea" id="job-body" spellcheck="false" placeholder="' + (bodySaved ? "Body đã lưu được mã hóa. Để trống để giữ nguyên." : '{"key":"value"}') + '">' + esc(job && job.body ? job.body : "") + "</textarea>" +
+                '<span class="field-hint">Chỉ gửi với POST, PUT, PATCH, DELETE, OPTIONS. JSON được kiểm tra hợp lệ và tự thêm Content-Type nếu chưa có.</span>' +
+              "</div>" +
+              '<div class="form-section span-2">' +
+                '<div class="section-label">' + iconSettings() + " Import from cURL</div>" +
+                '<textarea class="textarea curl-input" id="job-curl" spellcheck="false" placeholder="curl -X POST https://api.example.com/scheduler/tick \\\n  -H &quot;X-Admin-Token: ...&quot; \\\n  -H &quot;Content-Type: application/json&quot; \\\n  -d &#39;{&quot;task&quot;:&quot;tick&quot;}&#39;"></textarea>' +
+                '<button class="btn btn-ghost btn-sm" type="button" id="job-curl-import">Import cURL</button>' +
+              "</div>" +
+              '<div class="form-section span-2">' +
+                '<div class="section-label">' + iconPlay() + " Test Run</div>" +
+                '<div class="test-bar"><button class="btn btn-ghost" type="button" id="job-test">Test Run</button><span class="field-hint">Gửi request thật với cấu hình hiện tại, không lưu job và không ghi lịch sử.</span></div>' +
+                '<div class="test-result is-hidden" id="job-test-result" role="status"></div>' +
+              "</div>" +
             "</div>" +
-            '<label class="field span-2' + (method === "POST" ? "" : " is-hidden") + '" id="job-body-field"><span class="field-label">Request body</span><textarea class="textarea" id="job-body" spellcheck="false" placeholder="JSON hoặc text gửi kèm POST">' + esc(bodyValue) + "</textarea><span class=\"field-hint\">Chỉ gửi khi phương thức là POST.</span></label>" +
-            '<div class="switch-row span-2"><div class="switch-copy"><strong>Bật job ngay</strong><span>Job sẽ được đưa vào lịch ping tự động.</span></div><label class="switch"><input type="checkbox" id="job-enabled"' + (enabled ? " checked" : "") + '><span class="switch-track"></span></label></div>' +
           "</div>" +
           '<p class="form-error is-hidden" id="job-form-error" role="alert"></p>' +
         "</div>" +
@@ -574,9 +774,195 @@
     var bodyField = $("#job-body-field", modal);
     var errorBox = $("#job-form-error", modal);
     var saveButton = $("#job-save", modal);
+    var authModeSelect = $("#job-auth-mode", modal);
+    var basicBox = $("#job-basic-box", modal);
+    var headersBox = $("#job-headers", modal);
+    var testResult = $("#job-test-result", modal);
 
-    methodSelect.addEventListener("change", function () {
-      bodyField.classList.toggle("is-hidden", methodSelect.value !== "POST");
+    function syncBodyVisibility() {
+      var sendsBody = methodSelect.value !== "GET" && methodSelect.value !== "HEAD";
+      bodyField.classList.toggle("is-hidden", !sendsBody);
+    }
+
+    function syncAuthVisibility() {
+      basicBox.classList.toggle("is-hidden", authModeSelect.value !== "basic");
+    }
+
+    function addHeaderRow(name, value, masked, focus) {
+      headersBox.insertAdjacentHTML("beforeend", headerRowMarkup(name || "", value || "", Boolean(masked)));
+      if (focus) {
+        var rows = $$("[data-header-row]", headersBox);
+        var row = rows[rows.length - 1];
+        if (row) $(".header-name", row).focus();
+      }
+    }
+
+    function removeHeaderByName(name) {
+      var lower = name.toLowerCase();
+      $$("[data-header-row]", headersBox).forEach(function (row) {
+        if ($(".header-name", row).value.trim().toLowerCase() === lower) row.remove();
+      });
+    }
+
+    function ensureHeader(name, value, focus) {
+      var lower = name.toLowerCase();
+      var found = null;
+      $$("[data-header-row]", headersBox).forEach(function (row) {
+        if ($(".header-name", row).value.trim().toLowerCase() === lower) found = row;
+      });
+      if (!found) {
+        addHeaderRow(name, value, false, focus);
+        return;
+      }
+      var valueInput = $(".header-value", found);
+      if (value && !valueInput.value) valueInput.value = value;
+      if (focus) valueInput.focus();
+    }
+
+    function collectHeaders() {
+      var result = {};
+      $$("[data-header-row]", headersBox).forEach(function (row) {
+        var name = $(".header-name", row).value.trim();
+        if (!name) return;
+        var input = $(".header-value", row);
+        var value = input.value;
+        if (input.getAttribute("data-masked") === "1" && value === "") value = null;
+        result[name] = value;
+      });
+      if (authModeSelect.value === "bearer") {
+        var bearerName = findHeaderName(result, "Authorization");
+        if (bearerName && result[bearerName] && !/^Bearer\s/i.test(result[bearerName])) {
+          result[bearerName] = "Bearer " + result[bearerName];
+        }
+      }
+      return result;
+    }
+
+    function collectPayload(forTest) {
+      var headers = collectHeaders();
+      var bodyValue = $("#job-body", modal).value;
+      var sendsBody = methodSelect.value !== "GET" && methodSelect.value !== "HEAD";
+      var payload = {
+        name: $("#job-name", modal).value.trim(),
+        url: $("#job-url", modal).value.trim(),
+        method: methodSelect.value,
+        interval_minutes: Number($("#job-interval", modal).value),
+        timeout_ms: Number($("#job-timeout", modal).value),
+        retry_count: Number($("#job-retry", modal).value),
+        headers: headers,
+        body_format: $("#job-body-format", modal).value,
+        timezone: $("#job-timezone", modal).value,
+        success_on_redirect: $("#job-success-redirect", modal).checked,
+        retry_unsafe_methods: $("#job-retry-unsafe", modal).checked,
+        notifications_enabled: $("#job-notifications", modal).checked,
+        enabled: $("#job-enabled", modal).checked,
+        basic_auth: null,
+      };
+
+      if (authModeSelect.value === "basic") {
+        var password = $("#job-basic-pass", modal).value;
+        payload.basic_auth = {
+          username: $("#job-basic-user", modal).value,
+          password: password === "" && basic && basic.password === null ? null : password,
+        };
+      }
+
+      if (sendsBody) {
+        var clearBox = $("#job-body-clear", modal);
+        if (clearBox && clearBox.checked) {
+          payload.body = "";
+        } else if (!(bodySaved && bodyValue === "")) {
+          payload.body = bodyValue;
+        }
+      } else {
+        payload.body = null;
+      }
+
+      if (payload.body_format === "json" && payload.body) {
+        try {
+          JSON.parse(payload.body);
+        } catch (error) {
+          throw new Error("Request body không phải JSON hợp lệ.");
+        }
+      }
+      if (forTest && editing) payload.id = job.id;
+      return payload;
+    }
+
+    function renderTestResult(test) {
+      var success = Boolean(test && test.success);
+      testResult.className = "test-result " + (success ? "success" : "failure");
+      testResult.innerHTML =
+        '<div class="test-head">' + (success ? "✓ Test thành công" : "✕ Test thất bại") + "</div>" +
+        '<div class="test-metrics">' +
+          '<div><span>HTTP Status</span><strong class="mono">' + esc(test && test.http_status !== null && test.http_status !== undefined ? test.http_status : "—") + "</strong></div>" +
+          '<div><span>Response Time</span><strong class="mono">' + esc(formatResponse(test && test.response_ms)) + "</strong></div>" +
+          '<div><span>Số lần thử</span><strong class="mono">' + esc(test && test.attempts || 0) + "</strong></div>" +
+        "</div>" +
+        (test && test.error ? '<div class="test-error">' + esc(test.error) + "</div>" : "");
+      testResult.classList.remove("is-hidden");
+    }
+
+    $$("[data-editor-tab]", modal).forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        var name = tab.getAttribute("data-editor-tab");
+        $$("[data-editor-tab]", modal).forEach(function (item) {
+          var active = item === tab;
+          item.classList.toggle("is-active", active);
+          item.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        $$("[data-editor-panel]", modal).forEach(function (panel) {
+          panel.classList.toggle("is-hidden", panel.getAttribute("data-editor-panel") !== name);
+        });
+      });
+    });
+
+    methodSelect.addEventListener("change", syncBodyVisibility);
+    syncBodyVisibility();
+
+    authModeSelect.addEventListener("change", function () {
+      syncAuthVisibility();
+      var mode = authModeSelect.value;
+      if (mode === "basic") {
+        removeHeaderByName("Authorization");
+        removeHeaderByName("X-Admin-Token");
+        removeHeaderByName("X-API-Key");
+      } else if (mode === "bearer") {
+        ensureHeader("Authorization", "", true);
+      } else if (mode === "authorization") {
+        ensureHeader("Authorization", "", true);
+      } else if (mode === "admin") {
+        ensureHeader("X-Admin-Token", "", true);
+      } else if (mode === "apikey") {
+        ensureHeader("X-API-Key", "", true);
+      } else if (mode === "content-type") {
+        ensureHeader("Content-Type", "application/json", true);
+      }
+    });
+    syncAuthVisibility();
+
+    $("#job-add-header", modal).addEventListener("click", function () {
+      addHeaderRow("", "", false, true);
+    });
+
+    headersBox.addEventListener("click", function (event) {
+      var remove = event.target.closest("[data-remove-header]");
+      if (remove) {
+        var row = remove.closest("[data-header-row]");
+        if (row) row.remove();
+      }
+    });
+
+    headersBox.addEventListener("input", function (event) {
+      if (event.target.classList.contains("header-name")) {
+        var row = event.target.closest("[data-header-row]");
+        var valueInput = row ? $(".header-value", row) : null;
+        if (valueInput) {
+          var sensitive = isSensitiveName(event.target.value);
+          valueInput.type = sensitive ? "password" : "text";
+          if (!sensitive) valueInput.setAttribute("data-masked", "0");
+        }
+      }
     });
 
     $$(".chip[data-interval]", modal).forEach(function (chip) {
@@ -587,35 +973,60 @@
       });
     });
 
+    $("#job-curl-import", modal).addEventListener("click", function () {
+      errorBox.classList.add("is-hidden");
+      try {
+        var parsed = parseCurlCommand($("#job-curl", modal).value);
+        $("#job-url", modal).value = parsed.url;
+        if (parsed.method) methodSelect.value = parsed.method;
+        headersBox.innerHTML = parsed.headers.map(function (pair) {
+          return headerRowMarkup(pair[0], pair[1], false);
+        }).join("");
+        if (parsed.basicAuth) {
+          authModeSelect.value = "basic";
+          $("#job-basic-user", modal).value = parsed.basicAuth.username;
+          $("#job-basic-pass", modal).value = parsed.basicAuth.password;
+        }
+        if (parsed.body !== null) {
+          $("#job-body", modal).value = parsed.body;
+          $("#job-body-format", modal).value = parsed.bodyFormat || "raw";
+        }
+        syncBodyVisibility();
+        syncAuthVisibility();
+        toast("Đã import cấu hình từ cURL.", "success");
+      } catch (error) {
+        showFormError(errorBox, error.message || "Không đọc được chuỗi cURL.");
+      }
+    });
+
+    $("#job-test", modal).addEventListener("click", async function () {
+      var button = $("#job-test", modal);
+      errorBox.classList.add("is-hidden");
+      testResult.classList.add("is-hidden");
+      button.disabled = true;
+      var original = button.textContent;
+      button.textContent = "Đang test…";
+      try {
+        var result = await api("/jobs/test", { method: "POST", body: collectPayload(true) });
+        renderTestResult(result.test || {});
+      } catch (error) {
+        showFormError(errorBox, error.message || "Test Run thất bại.");
+      } finally {
+        button.disabled = false;
+        button.textContent = original;
+      }
+    });
+
     form.addEventListener("submit", async function (event) {
       event.preventDefault();
       errorBox.classList.add("is-hidden");
-      var headers = {};
-      var rawHeaders = $("#job-headers", modal).value.trim();
-      if (rawHeaders) {
-        try {
-          headers = JSON.parse(rawHeaders);
-        } catch (error) {
-          showFormError(errorBox, "Headers không phải JSON hợp lệ.");
-          return;
-        }
-        if (!headers || typeof headers !== "object" || Array.isArray(headers)) {
-          showFormError(errorBox, "Headers phải là một object JSON.");
-          return;
-        }
+      var payload;
+      try {
+        payload = collectPayload(false);
+      } catch (error) {
+        showFormError(errorBox, error.message || "Cấu hình không hợp lệ.");
+        return;
       }
-
-      var payload = {
-        name: $("#job-name", modal).value.trim(),
-        url: $("#job-url", modal).value.trim(),
-        method: methodSelect.value,
-        interval_minutes: Number($("#job-interval", modal).value),
-        timeout_ms: Number($("#job-timeout", modal).value),
-        retry_count: Number($("#job-retry", modal).value),
-        headers: headers,
-        body: methodSelect.value === "POST" ? $("#job-body", modal).value : null,
-        enabled: $("#job-enabled", modal).checked,
-      };
 
       saveButton.disabled = true;
       var original = saveButton.textContent;

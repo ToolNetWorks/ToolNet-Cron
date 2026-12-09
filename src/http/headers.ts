@@ -94,7 +94,7 @@ export function buildRequestHeaders(custom: Record<string, string>): Headers {
     headers.set(name, value);
   }
   if (!headers.has("user-agent")) {
-    headers.set("user-agent", "ToolNet-Cron/1.0 (+https://toolnet-cron.binhbongbot-vn.workers.dev)");
+    headers.set("user-agent", "ToolNet-Cron/1.1 (+https://toolnet-cron.binhbongbot-vn.workers.dev)");
   }
   return headers;
 }

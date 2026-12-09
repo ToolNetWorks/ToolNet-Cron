@@ -4,7 +4,8 @@ import type { ExecutionOutcome, JobInput, JobRow } from "../types";
 const JOB_COLUMNS = `id, name, url, method, headers, body, interval_minutes, timeout_ms,
   retry_count, enabled, status, last_run_at, next_run_at, last_http_status, response_ms,
   failure_count, lease_until, lease_token, created_at, updated_at, total_runs,
-  success_runs, last_error, alert_state, last_alert_at, down_since, last_missed_at`;
+  success_runs, last_error, alert_state, last_alert_at, down_since, last_missed_at,
+  request_encrypted, body_format, timezone, success_on_redirect, retry_unsafe_methods, notifications_enabled`;
 
 export async function listJobs(db: D1Database): Promise<JobRow[]> {
   const result = await db
@@ -29,6 +30,7 @@ export async function createJob(
   db: D1Database,
   input: JobInput,
   now: number,
+  encryptedRequest: string,
 ): Promise<JobRow> {
   const result = await db
     .prepare(
@@ -36,20 +38,22 @@ export async function createJob(
         name, url, method, headers, body, interval_minutes, timeout_ms, retry_count,
         enabled, status, last_run_at, next_run_at, last_http_status, response_ms,
         failure_count, lease_until, lease_token, created_at, updated_at, total_runs,
-        success_runs, last_error, alert_state, last_alert_at, down_since, last_missed_at
+        success_runs, last_error, alert_state, last_alert_at, down_since, last_missed_at,
+        request_encrypted, body_format, timezone, success_on_redirect, retry_unsafe_methods, notifications_enabled
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?,
         ?, 'pending', NULL, ?, NULL, NULL,
         0, 0, NULL, ?, ?, 0,
-        0, NULL, 'unknown', NULL, NULL, NULL
+        0, NULL, 'unknown', NULL, NULL, NULL,
+        ?, ?, ?, ?, ?, ?
       )`,
     )
     .bind(
       input.name,
       input.url,
       input.method,
-      JSON.stringify(input.headers),
-      input.body,
+      "{}",
+      null,
       input.intervalMinutes,
       input.timeoutMs,
       input.retryCount,
@@ -57,6 +61,12 @@ export async function createJob(
       now,
       now,
       now,
+      encryptedRequest,
+      input.bodyFormat,
+      input.timezone,
+      input.successOnRedirect ? 1 : 0,
+      input.retryUnsafeMethods ? 1 : 0,
+      input.notificationsEnabled ? 1 : 0,
     )
     .run();
 
@@ -73,6 +83,7 @@ export async function updateJob(
   existing: JobRow,
   input: JobInput,
   now: number,
+  encryptedRequest: string,
 ): Promise<JobRow> {
   const urlChanged = existing.url !== input.url;
   const reenabled = existing.enabled === 0 && input.enabled;
@@ -91,15 +102,17 @@ export async function updateJob(
         timeout_ms = ?, retry_count = ?, enabled = ?, status = ?, last_run_at = ?,
         next_run_at = ?, last_http_status = ?, response_ms = ?, failure_count = ?,
         total_runs = ?, success_runs = ?, last_error = ?, alert_state = ?,
-        last_alert_at = ?, down_since = ?, last_missed_at = ?, updated_at = ?
+        last_alert_at = ?, down_since = ?, last_missed_at = ?, updated_at = ?,
+        request_encrypted = ?, body_format = ?, timezone = ?, success_on_redirect = ?,
+        retry_unsafe_methods = ?, notifications_enabled = ?
       WHERE id = ?`,
     )
     .bind(
       input.name,
       input.url,
       input.method,
-      JSON.stringify(input.headers),
-      input.body,
+      "{}",
+      null,
       input.intervalMinutes,
       input.timeoutMs,
       input.retryCount,
@@ -118,6 +131,12 @@ export async function updateJob(
       resetAlert ? null : existing.down_since,
       resetAlert ? null : existing.last_missed_at,
       now,
+      encryptedRequest,
+      input.bodyFormat,
+      input.timezone,
+      input.successOnRedirect ? 1 : 0,
+      input.retryUnsafeMethods ? 1 : 0,
+      input.notificationsEnabled ? 1 : 0,
       existing.id,
     )
     .run();
@@ -223,6 +242,20 @@ export async function claimManualJob(
     )
     .bind(now + LEASE_MS, leaseToken, now, id, now)
     .first<JobRow>();
+}
+
+export async function releaseJobLease(
+  db: D1Database,
+  id: number,
+  leaseToken: string,
+  now: number,
+): Promise<void> {
+  await db
+    .prepare(
+      "UPDATE jobs SET lease_until = 0, lease_token = NULL, updated_at = ? WHERE id = ? AND lease_token = ?",
+    )
+    .bind(now, id, leaseToken)
+    .run();
 }
 
 export async function persistOutcomes(
