@@ -1744,7 +1744,7 @@ p {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: min(360px, calc(100vw - 32px));
+  width: min(360px, calc(100% - 32px));
   pointer-events: none;
 }
 
@@ -2036,9 +2036,10 @@ p {
     padding-bottom: 22px;
   }
   .toast-root {
+    left: 12px;
     right: 12px;
     bottom: 12px;
-    width: calc(100vw - 24px);
+    width: auto;
   }
   .login-card {
     padding: 22px 18px;
@@ -2595,5 +2596,374 @@ p {
 @media (max-width: 640px) {
   .test-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ============================================================
+   v1.2.1 — Responsive modal & dashboard hotfix
+   ============================================================ */
+
+html {
+  overflow-x: hidden;
+}
+
+body {
+  overflow-x: hidden;
+}
+
+html.modal-open,
+body.modal-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* Inputs never exceed their container */
+.input,
+.select,
+.textarea {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+
+.field,
+.form-grid > *,
+.form-section,
+.span-2,
+.switch-copy,
+.check-row > span,
+.detail-stat,
+.notification-card,
+.status-line,
+.incident-line,
+.panel,
+.view,
+.grid-2 > *,
+.stats-grid > *,
+.notification-grid > * {
+  min-width: 0;
+}
+
+.field-label,
+.field-hint,
+.check-row strong,
+.check-row small,
+.switch-copy strong,
+.switch-copy span,
+.notification-card strong,
+.notification-card span,
+.status-line,
+.incident-line,
+.detail-stat strong,
+.stat-foot,
+.page-sub {
+  overflow-wrap: anywhere;
+}
+
+/* Modal shell: header + tabs + scrollable body + footer */
+.modal-backdrop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    max(16px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.modal {
+  display: flex;
+  flex-direction: column;
+  width: min(680px, 100%);
+  max-width: 100%;
+  max-height: calc(var(--app-vh, 100dvh) - 32px);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.modal.wide {
+  width: min(840px, 100%);
+}
+
+.modal.small {
+  width: min(420px, 100%);
+}
+
+/* The editor wraps tabs/body/footer in a form; make it a flex column so
+   the body can shrink and scroll instead of pushing the footer off-screen. */
+.modal > form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.modal-head,
+.editor-tabs,
+.modal-foot {
+  flex: 0 0 auto;
+}
+
+.modal-head {
+  min-width: 0;
+  padding-top: max(20px, env(safe-area-inset-top));
+}
+
+.modal-head > div {
+  min-width: 0;
+}
+
+.modal-head h2,
+.modal-head p,
+.detail-url,
+.detail-url span {
+  overflow-wrap: anywhere;
+}
+
+.modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.modal-foot {
+  flex-wrap: wrap;
+  padding-bottom: max(18px, env(safe-area-inset-bottom));
+}
+
+/* Inline icons inside labels/badges must never inherit the SVG default size */
+.section-label svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.badge svg {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 auto;
+}
+
+/* Custom headers wrap on narrow screens */
+.header-editor,
+.header-row,
+.header-row .input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Request body / cURL / inspector must not overflow the modal */
+.body-toolbar {
+  flex-wrap: wrap;
+}
+
+.body-toolbar .field {
+  min-width: 0;
+}
+
+.curl-input,
+#job-body,
+.test-result,
+.test-details,
+.test-details pre {
+  max-width: 100%;
+}
+
+.test-details pre {
+  overflow-x: auto;
+}
+
+/* Tables scroll inside their panel, never the page */
+.table-wrap,
+.runs-wrap {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.data-table,
+.runs-table {
+  width: 100%;
+}
+
+/* Long dashboard strings */
+.job-url,
+.job-title-row h3,
+.search-box input {
+  overflow-wrap: anywhere;
+}
+
+/* Mobile: true full-screen modal */
+@media (max-width: 640px) {
+  .modal-backdrop {
+    padding: 0;
+    align-items: stretch;
+    justify-content: stretch;
+  }
+
+  .modal {
+    width: 100%;
+    max-width: 100%;
+    height: var(--app-vh, 100dvh);
+    max-height: var(--app-vh, 100dvh);
+    border: 0;
+    border-radius: 0;
+    animation: sheetIn 0.2s cubic-bezier(0.22, 0.8, 0.3, 1) both;
+  }
+
+  .modal-head {
+    padding-top: max(16px, env(safe-area-inset-top));
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+
+  .modal-body {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+    padding-bottom: 20px;
+  }
+
+  .editor-tabs {
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .editor-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .editor-tab {
+    flex: 0 0 auto;
+    padding: 12px 12px 14px;
+    font-size: 12px;
+  }
+
+  .modal-foot {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+    gap: 8px;
+  }
+
+  .modal-foot .btn {
+    flex: 1 1 100px;
+    min-height: 46px;
+  }
+
+  /* Prevent iOS Safari auto-zoom on focus */
+  .input,
+  .select,
+  .textarea,
+  .header-row .input,
+  .filters-row .input,
+  .filters-row .select,
+  .search-box input {
+    font-size: 16px;
+  }
+
+  .header-row {
+    grid-template-columns: minmax(0, 1fr) 36px;
+  }
+
+  .header-row .header-name {
+    grid-column: 1 / -1;
+  }
+
+  .header-row .header-remove {
+    width: 36px;
+    height: 36px;
+  }
+
+  .body-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .body-toolbar .field {
+    max-width: none;
+    width: 100%;
+  }
+
+  .auth-box,
+  .test-metrics {
+    grid-template-columns: 1fr;
+  }
+
+  .filters-row {
+    grid-template-columns: 1fr;
+  }
+
+  .backup-actions .btn {
+    flex: 1 1 auto;
+  }
+
+  .segmented .chip {
+    min-height: 36px;
+    padding: 8px 12px;
+  }
+
+  .main-nav {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Quota tables: fit the panel instead of clipping the last columns */
+  #quota-table,
+  #resource-internal {
+    padding: 12px;
+  }
+
+  #quota-table .data-table,
+  #resource-internal .data-table {
+    table-layout: fixed;
+    font-size: 10px;
+  }
+
+  #quota-table .data-table th,
+  #quota-table .data-table td,
+  #resource-internal .data-table th,
+  #resource-internal .data-table td {
+    padding: 7px 5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #quota-table .data-table th,
+  #resource-internal .data-table th {
+    font-size: 8.5px;
+    letter-spacing: 0.03em;
+  }
+
+  #quota-table .data-table td.mono,
+  #resource-internal .data-table td.mono {
+    font-size: 10px;
+  }
+
+  /* Keep transient toasts clear of the modal action bar */
+  .modal-open .toast-root {
+    bottom: calc(120px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 380px) {
+  .stats-grid,
+  .detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .modal-head,
+  .modal-body,
+  .modal-foot {
+    padding-left: 13px;
+    padding-right: 13px;
   }
 }

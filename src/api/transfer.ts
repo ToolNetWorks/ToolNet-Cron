@@ -137,7 +137,7 @@ export async function exportJobsHandler({ env }: { env: Env }, request: Request)
   const jobs = await Promise.all(rows.map((row) => exportRow(env, row, mode === "encrypted")));
   return jsonResponse({
     ok: true,
-    version: "1.2.0",
+    version: "1.2.1",
     mode,
     secrets_included: mode === "encrypted",
     exported_at: Date.now(),

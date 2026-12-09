@@ -1365,6 +1365,49 @@
     });
   }
 
+  function findFocusable(root) {
+    return root.querySelector("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex='-1'])");
+  }
+
+  var scrollLock = { y: 0, active: false };
+
+  function lockBodyScroll() {
+    if (scrollLock.active) return;
+    scrollLock.y = window.scrollY || window.pageYOffset || 0;
+    scrollLock.active = true;
+    document.documentElement.classList.add("modal-open");
+    document.body.classList.add("modal-open");
+    document.body.style.overflow = "hidden";
+    if (window.matchMedia("(max-width: 640px)").matches) {
+      document.body.style.position = "fixed";
+      document.body.style.top = "-" + scrollLock.y + "px";
+      document.body.style.left = "0";
+      document.body.style.right = "0";
+      document.body.style.width = "100%";
+    }
+  }
+
+  function unlockBodyScroll() {
+    if (!scrollLock.active) return;
+    scrollLock.active = false;
+    document.documentElement.classList.remove("modal-open");
+    document.body.classList.remove("modal-open");
+    document.body.style.overflow = "";
+    document.body.style.position = "";
+    document.body.style.top = "";
+    document.body.style.left = "";
+    document.body.style.right = "";
+    document.body.style.width = "";
+    window.scrollTo(0, scrollLock.y);
+  }
+
+  function syncAppHeight() {
+    var height = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    if (height && height > 0) {
+      document.documentElement.style.setProperty("--app-vh", Math.round(height) + "px");
+    }
+  }
+
   function openModal(content, options) {
     options = options || {};
     closeModal();
@@ -1387,16 +1430,24 @@
         closeModal();
       }
     });
-    document.body.style.overflow = "hidden";
+    // Keep focused fields visible when a mobile keyboard opens.
+    backdrop.addEventListener("focusin", function (event) {
+      var target = event.target;
+      if (!target || !target.matches || !target.matches("input, select, textarea")) return;
+      window.setTimeout(function () {
+        try {
+          target.scrollIntoView({ block: "nearest", inline: "nearest" });
+        } catch (error) {
+          // Older browsers: ignore and let native focus handling work.
+        }
+      }, 260);
+    });
+    lockBodyScroll();
     window.requestAnimationFrame(function () {
       var focusable = findFocusable(backdrop);
       if (focusable) focusable.focus();
     });
     return backdrop.querySelector(".modal");
-  }
-
-  function findFocusable(root) {
-    return root.querySelector("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex='-1'])");
   }
 
   function closeModal() {
@@ -1406,7 +1457,7 @@
     if (modal.element && modal.element.parentNode) {
       modal.element.parentNode.removeChild(modal.element);
     }
-    document.body.style.overflow = "";
+    unlockBodyScroll();
     if (modal.previousFocus && document.contains(modal.previousFocus)) {
       try { modal.previousFocus.focus(); } catch (error) { /* ignore */ }
     }
@@ -1761,7 +1812,7 @@
     if (!container) return;
     var limits = state.limits || {};
     var rows = [
-      ["Phiên bản", "1.2.0"],
+      ["Phiên bản", "1.2.1"],
       ["Scheduler", "Cloudflare Cron * * * * * (mỗi phút)"],
       ["Timezone mặc định", "Asia/Ho_Chi_Minh"],
       ["Timeout tối đa", formatNumber(limits.max_timeout_ms || 60000) + " ms"],
@@ -1816,12 +1867,12 @@
       var items = preview.items || [];
       resultBox.innerHTML =
         '<p class="advanced-note">Hợp lệ: ' + esc(preview.valid) + " · Lỗi: " + esc(preview.invalid) + " · Trùng: " + esc(preview.duplicates) + "</p>" +
-        '<table class="data-table"><thead><tr><th>#</th><th>Job</th><th>Trạng thái</th><th>Ghi chú</th></tr></thead><tbody>' +
+        '<div class="table-wrap" style="padding:12px 0 0"><table class="data-table"><thead><tr><th>#</th><th>Job</th><th>Trạng thái</th><th>Ghi chú</th></tr></thead><tbody>' +
         items.map(function (item) {
           var notes = (item.errors || []).concat(item.warnings || []).join("; ");
           return "<tr><td>" + esc(item.index + 1) + "</td><td>" + esc(item.name || item.url || "—") + "</td><td>" +
             (item.valid ? (item.duplicate ? "Trùng" : "Hợp lệ") : "Lỗi") + '</td><td class="wrap">' + esc(notes || "—") + "</td></tr>";
-        }).join("") + "</tbody></table>";
+        }).join("") + "</tbody></table></div>";
       $("#import-apply").disabled = !(preview.valid > 0 && preview.invalid === 0);
     } catch (error) {
       state.importPayload = null;
@@ -1986,6 +2037,14 @@
     });
 
     document.addEventListener("keydown", trapFocus);
+
+    syncAppHeight();
+    window.addEventListener("resize", syncAppHeight);
+    window.addEventListener("orientationchange", syncAppHeight);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", syncAppHeight);
+      window.visualViewport.addEventListener("scroll", syncAppHeight);
+    }
 
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden && state.session && Date.now() - state.lastLoadedAt > 30000) {
