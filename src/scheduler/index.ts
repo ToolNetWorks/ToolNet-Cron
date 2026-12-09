@@ -1,13 +1,18 @@
 import { MAX_JOBS_PER_TICK, RUN_CONCURRENCY } from "../config";
 import {
   claimScheduledJobs,
+  expireJob,
   listDueJobs,
+  listExpiredJobs,
   persistOutcomes,
   type DueJob,
 } from "../db/jobs";
 import { getSettings, setSetting } from "../db/settings";
 import { isTelegramConfigured } from "../telegram/client";
-import { notifyMissed, notifyOutcome } from "../telegram/notify";
+import { notifyLifecycle, notifyMissed, notifyOutcome } from "../telegram/notify";
+import { processTelegramOutbox } from "../telegram/outbox";
+import { maybeQuotaAlerts } from "./quota";
+import { nextRunForSchedule, scheduleFromRow } from "./schedule";
 import type { Env } from "../types";
 import { maybeCleanup } from "./cleanup";
 import { executeJob } from "./execution";
@@ -48,13 +53,33 @@ export async function runScheduler(env: Env, now: number = Date.now()): Promise<
     }));
   }
 
+  const expiredRows = await listExpiredJobs(env.DB, now, 10);
+  const expiredJobs = [];
+  for (const row of expiredRows) {
+    const expired = await expireJob(env.DB, row.id, now);
+    if (expired) {
+      expiredJobs.push(expired);
+    }
+  }
+  if (expiredJobs.length > 0) {
+    await Promise.allSettled(
+      expiredJobs.map((job) => notifyLifecycle(env, job, "expired", now)),
+    );
+  }
+
   const dueRows = await listDueJobs(env.DB, now, MAX_JOBS_PER_TICK);
-  const dueJobs: DueJob[] = dueRows.map((job) => ({
-    job,
-    missed: telegramEnabled && job.notifications_enabled !== 0 &&
-      isMissedRun(job.next_run_at, now, active) &&
-      shouldSendMissedAlert(job.last_missed_at, now),
-  }));
+  const dueJobs: DueJob[] = [];
+  for (const job of dueRows) {
+    const nextRunAt = nextRunForSchedule(scheduleFromRow(job), now);
+    if (nextRunAt === null) continue;
+    dueJobs.push({
+      job,
+      nextRunAt,
+      missed: telegramEnabled && job.notifications_enabled !== 0 && job.notify_missed !== 0 &&
+        isMissedRun(job.next_run_at, now, active) &&
+        shouldSendMissedAlert(job.last_missed_at, now),
+    });
+  }
 
   let claimedCount = 0;
   let alertCount = 0;
@@ -97,6 +122,8 @@ export async function runScheduler(env: Env, now: number = Date.now()): Promise<
   }
 
   const cleanup = await maybeCleanup(env.DB, lastCleanupAt, now);
+  const outboxSent = await processTelegramOutbox(env, Date.now());
+  const quotaAlerts = await maybeQuotaAlerts(env, Date.now()).catch(() => 0);
 
   console.log(JSON.stringify({
     event: "cron_tick",
@@ -105,8 +132,11 @@ export async function runScheduler(env: Env, now: number = Date.now()): Promise<
     claimed: claimedCount,
     alerts: alertCount,
     missed: missedCount,
+    expired: expiredJobs.length,
     cleanup_ran: cleanup.ran,
     cleanup_logs: cleanup.removedLogs,
+    outbox_sent: outboxSent,
+    quota_alerts: quotaAlerts,
     duration_ms: Date.now() - startedAt,
   }));
 }

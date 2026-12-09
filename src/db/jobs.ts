@@ -1,11 +1,17 @@
 import { LEASE_MS, SCHEDULE_EARLY_TOLERANCE_MS } from "../config";
+import { nextRunForSchedule } from "../scheduler/schedule";
+import { buildIncidentStatements, buildRunStatStatements } from "./stats";
 import type { ExecutionOutcome, JobInput, JobRow } from "../types";
 
 const JOB_COLUMNS = `id, name, url, method, headers, body, interval_minutes, timeout_ms,
   retry_count, enabled, status, last_run_at, next_run_at, last_http_status, response_ms,
   failure_count, lease_until, lease_token, created_at, updated_at, total_runs,
   success_runs, last_error, alert_state, last_alert_at, down_since, last_missed_at,
-  request_encrypted, body_format, timezone, success_on_redirect, retry_unsafe_methods, notifications_enabled`;
+  request_encrypted, body_format, timezone, success_on_redirect, retry_unsafe_methods, notifications_enabled,
+  schedule_mode, schedule_config, schedule_start_at, schedule_end_at, jitter_seconds,
+  success_status_codes, capture_response_headers, capture_response_body, response_body_limit,
+  notify_offline, notify_recovery, notify_auth, notify_timeout, notify_slow, notify_lifecycle, notify_missed,
+  failure_threshold, repeat_alert_minutes, slow_threshold_ms, last_repeat_alert_at, expired_notified_at, last_failure_kind`;
 
 export async function listJobs(db: D1Database): Promise<JobRow[]> {
   const result = await db
@@ -32,6 +38,9 @@ export async function createJob(
   now: number,
   encryptedRequest: string,
 ): Promise<JobRow> {
+  const firstRunAt = input.enabled && input.schedule.mode !== "interval"
+    ? nextRunForSchedule(input.schedule, now) ?? now
+    : now;
   const result = await db
     .prepare(
       `INSERT INTO jobs (
@@ -39,13 +48,21 @@ export async function createJob(
         enabled, status, last_run_at, next_run_at, last_http_status, response_ms,
         failure_count, lease_until, lease_token, created_at, updated_at, total_runs,
         success_runs, last_error, alert_state, last_alert_at, down_since, last_missed_at,
-        request_encrypted, body_format, timezone, success_on_redirect, retry_unsafe_methods, notifications_enabled
+        request_encrypted, body_format, timezone, success_on_redirect, retry_unsafe_methods, notifications_enabled,
+        schedule_mode, schedule_config, schedule_start_at, schedule_end_at, jitter_seconds,
+        success_status_codes, capture_response_headers, capture_response_body, response_body_limit,
+        notify_offline, notify_recovery, notify_auth, notify_timeout, notify_slow, notify_lifecycle, notify_missed,
+        failure_threshold, repeat_alert_minutes, slow_threshold_ms, last_repeat_alert_at, expired_notified_at, last_failure_kind
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?,
         ?, 'pending', NULL, ?, NULL, NULL,
         0, 0, NULL, ?, ?, 0,
         0, NULL, 'unknown', NULL, NULL, NULL,
-        ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, NULL, NULL, NULL
       )`,
     )
     .bind(
@@ -58,7 +75,7 @@ export async function createJob(
       input.timeoutMs,
       input.retryCount,
       input.enabled ? 1 : 0,
-      now,
+      firstRunAt,
       now,
       now,
       encryptedRequest,
@@ -67,6 +84,25 @@ export async function createJob(
       input.successOnRedirect ? 1 : 0,
       input.retryUnsafeMethods ? 1 : 0,
       input.notificationsEnabled ? 1 : 0,
+      input.schedule.mode,
+      JSON.stringify(input.schedule.config),
+      input.schedule.startAt,
+      input.schedule.endAt,
+      input.schedule.jitterSeconds,
+      input.successStatusCodes.join(","),
+      input.captureResponseHeaders ? 1 : 0,
+      input.captureResponseBody ? 1 : 0,
+      input.responseBodyLimit,
+      input.notifyOffline ? 1 : 0,
+      input.notifyRecovery ? 1 : 0,
+      input.notifyAuth ? 1 : 0,
+      input.notifyTimeout ? 1 : 0,
+      input.notifySlow ? 1 : 0,
+      input.notifyLifecycle ? 1 : 0,
+      input.notifyMissed ? 1 : 0,
+      input.failureThreshold,
+      input.repeatAlertMinutes,
+      input.slowThresholdMs,
     )
     .run();
 
@@ -88,12 +124,20 @@ export async function updateJob(
   const urlChanged = existing.url !== input.url;
   const reenabled = existing.enabled === 0 && input.enabled;
   const intervalChanged = existing.interval_minutes !== input.intervalMinutes;
+  const scheduleChanged = existing.schedule_mode !== input.schedule.mode ||
+    existing.schedule_config !== JSON.stringify(input.schedule.config) ||
+    (existing.schedule_start_at ?? null) !== input.schedule.startAt ||
+    (existing.schedule_end_at ?? null) !== input.schedule.endAt ||
+    (existing.timezone ?? "Asia/Ho_Chi_Minh") !== input.timezone ||
+    (existing.jitter_seconds ?? 0) !== input.schedule.jitterSeconds;
   const resetHealth = urlChanged;
   const resetAlert = urlChanged || reenabled;
 
-  const nextRunAt = input.enabled && (resetHealth || reenabled || intervalChanged)
+  const reschedule = resetHealth || reenabled || intervalChanged || scheduleChanged;
+  const scheduledNext = input.schedule.mode === "interval"
     ? now
-    : existing.next_run_at;
+    : nextRunForSchedule(input.schedule, now) ?? now;
+  const nextRunAt = input.enabled && reschedule ? scheduledNext : existing.next_run_at;
 
   await db
     .prepare(
@@ -104,7 +148,14 @@ export async function updateJob(
         total_runs = ?, success_runs = ?, last_error = ?, alert_state = ?,
         last_alert_at = ?, down_since = ?, last_missed_at = ?, updated_at = ?,
         request_encrypted = ?, body_format = ?, timezone = ?, success_on_redirect = ?,
-        retry_unsafe_methods = ?, notifications_enabled = ?
+        retry_unsafe_methods = ?, notifications_enabled = ?,
+        schedule_mode = ?, schedule_config = ?, schedule_start_at = ?, schedule_end_at = ?,
+        jitter_seconds = ?, success_status_codes = ?, capture_response_headers = ?,
+        capture_response_body = ?, response_body_limit = ?, notify_offline = ?,
+        notify_recovery = ?, notify_auth = ?, notify_timeout = ?, notify_slow = ?,
+        notify_lifecycle = ?, notify_missed = ?, failure_threshold = ?,
+        repeat_alert_minutes = ?, slow_threshold_ms = ?, last_repeat_alert_at = ?,
+        expired_notified_at = ?, last_failure_kind = ?
       WHERE id = ?`,
     )
     .bind(
@@ -137,6 +188,28 @@ export async function updateJob(
       input.successOnRedirect ? 1 : 0,
       input.retryUnsafeMethods ? 1 : 0,
       input.notificationsEnabled ? 1 : 0,
+      input.schedule.mode,
+      JSON.stringify(input.schedule.config),
+      input.schedule.startAt,
+      input.schedule.endAt,
+      input.schedule.jitterSeconds,
+      input.successStatusCodes.join(","),
+      input.captureResponseHeaders ? 1 : 0,
+      input.captureResponseBody ? 1 : 0,
+      input.responseBodyLimit,
+      input.notifyOffline ? 1 : 0,
+      input.notifyRecovery ? 1 : 0,
+      input.notifyAuth ? 1 : 0,
+      input.notifyTimeout ? 1 : 0,
+      input.notifySlow ? 1 : 0,
+      input.notifyLifecycle ? 1 : 0,
+      input.notifyMissed ? 1 : 0,
+      input.failureThreshold,
+      input.repeatAlertMinutes,
+      input.slowThresholdMs,
+      resetAlert ? null : existing.last_repeat_alert_at,
+      resetAlert ? null : existing.expired_notified_at,
+      resetAlert ? null : existing.last_failure_kind,
       existing.id,
     )
     .run();
@@ -151,14 +224,18 @@ export async function updateJob(
 export async function deleteJob(db: D1Database, id: number): Promise<boolean> {
   const results = await db.batch([
     db.prepare("DELETE FROM execution_logs WHERE job_id = ?").bind(id),
+    db.prepare("DELETE FROM incidents WHERE job_id = ?").bind(id),
+    db.prepare("DELETE FROM job_stats_daily WHERE job_id = ?").bind(id),
+    db.prepare("DELETE FROM telegram_outbox WHERE job_id = ?").bind(id),
     db.prepare("DELETE FROM jobs WHERE id = ?").bind(id),
   ]);
-  return (results[1]?.meta.changes ?? 0) > 0;
+  return (results[4]?.meta.changes ?? 0) > 0;
 }
 
 export interface DueJob {
   job: JobRow;
   missed: boolean;
+  nextRunAt: number;
 }
 
 export async function listDueJobs(
@@ -178,6 +255,38 @@ export async function listDueJobs(
   return result.results ?? [];
 }
 
+export async function listExpiredJobs(
+  db: D1Database,
+  now: number,
+  limit: number,
+): Promise<JobRow[]> {
+  const result = await db
+    .prepare(
+      `SELECT ${JOB_COLUMNS} FROM jobs
+       WHERE enabled = 1 AND schedule_end_at IS NOT NULL AND schedule_end_at <= ?
+       ORDER BY schedule_end_at ASC LIMIT ?`,
+    )
+    .bind(now, limit)
+    .all<JobRow>();
+  return result.results ?? [];
+}
+
+export async function expireJob(
+  db: D1Database,
+  id: number,
+  now: number,
+): Promise<JobRow | null> {
+  return db
+    .prepare(
+      `UPDATE jobs SET enabled = 0, next_run_at = 0, expired_notified_at = ?,
+         status = CASE WHEN status = 'down' THEN status ELSE 'pending' END, updated_at = ?
+       WHERE id = ? AND enabled = 1
+       RETURNING ${JOB_COLUMNS}`,
+    )
+    .bind(now, now, id)
+    .first<JobRow>();
+}
+
 export interface ClaimedScheduledJob {
   job: JobRow;
   dueAt: number;
@@ -194,8 +303,7 @@ export async function claimScheduledJobs(
     return [];
   }
   const leaseUntil = now + LEASE_MS;
-  const statements = dueJobs.map(({ job, missed }) => {
-    const nextRunAt = now + job.interval_minutes * 60_000;
+  const statements = dueJobs.map(({ job, missed, nextRunAt }) => {
     return db
       .prepare(
         `UPDATE jobs SET
@@ -274,15 +382,19 @@ export async function persistOutcomes(
     const runStatus = ping.success ? "success" : "failure";
     const failureCount = ping.success ? 0 : job.failure_count + 1;
     const lastAlertAt = alert.send ? finishedAt : job.last_alert_at;
+    const lastRepeatAlertAt = alert.repeat
+      ? finishedAt
+      : job.last_repeat_alert_at ?? null;
 
     statements.push(
       db
         .prepare(
           `INSERT INTO execution_logs (
              job_id, status, http_status, response_ms, error, created_at,
-             trigger, attempts, finished_at
+             trigger, attempts, finished_at, error_kind, response_headers,
+             response_body, body_truncated
            )
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
            WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?)`,
         )
         .bind(
@@ -295,6 +407,10 @@ export async function persistOutcomes(
           trigger,
           ping.attempts,
           finishedAt,
+          ping.errorKind,
+          ping.responseHeaders ? JSON.stringify(ping.responseHeaders) : null,
+          ping.responseBody,
+          ping.bodyTruncated ? 1 : 0,
           job.id,
         ),
     );
@@ -306,7 +422,8 @@ export async function persistOutcomes(
              last_run_at = ?, last_http_status = ?, response_ms = ?, failure_count = ?,
              status = ?, total_runs = total_runs + 1,
              success_runs = success_runs + ?, last_error = ?, alert_state = ?,
-             down_since = ?, last_alert_at = ?, lease_until = 0, lease_token = NULL,
+             down_since = ?, last_alert_at = ?, last_repeat_alert_at = ?,
+             last_failure_kind = ?, lease_until = 0, lease_token = NULL,
              updated_at = ?
            WHERE id = ? AND lease_token = ?`,
         )
@@ -321,11 +438,16 @@ export async function persistOutcomes(
           alert.nextAlertState,
           alert.nextDownSince,
           lastAlertAt,
+          lastRepeatAlertAt,
+          ping.success ? null : ping.errorKind,
           now,
           job.id,
           job.lease_token,
         ),
     );
+
+    statements.push(...buildIncidentStatements(db, job, ping, finishedAt));
+    statements.push(...buildRunStatStatements(db, job, ping, finishedAt));
   }
 
   await db.batch(statements);

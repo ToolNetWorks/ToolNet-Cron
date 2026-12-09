@@ -1,6 +1,6 @@
-import type { JobRow, PingResult } from "../types";
+import type { AlertKind, JobRow, PingResult } from "../types";
 
-export type LifecycleEvent = "enabled" | "disabled" | "deleted";
+export type LifecycleEvent = "enabled" | "disabled" | "deleted" | "expired";
 
 export function escapeHtml(value: string): string {
   return value
@@ -80,9 +80,101 @@ export function offlineMessage(
     jobHeader(job),
     "",
     `<b>Lỗi:</b> ${escapeHtml(reason)}`,
+    `<b>Phân loại:</b> ${escapeHtml(ping.errorKind ?? "unknown")}`,
     `<b>Thời gian phản hồi:</b> ${formatResponseTime(ping.responseMs)}`,
     `<b>Thời điểm:</b> ${formatVietnamTime(Date.now(), timezone)}`,
   ].join("\n");
+}
+
+export function authErrorMessage(job: JobRow, ping: PingResult, timezone: string): string {
+  return [
+    "🔐 <b>LỖI XÁC THỰC API</b>",
+    "",
+    jobHeader(job),
+    "",
+    `<b>HTTP:</b> ${ping.statusCode ?? "—"}`,
+    "<b>Gợi ý:</b> kiểm tra Basic Auth, Authorization, X-Admin-Token hoặc X-API-Key.",
+    `<b>Thời điểm:</b> ${formatVietnamTime(Date.now(), timezone)}`,
+  ].join("\n");
+}
+
+export function timeoutMessage(job: JobRow, ping: PingResult, timezone: string): string {
+  return [
+    "⏱️ <b>REQUEST TIMEOUT</b>",
+    "",
+    jobHeader(job),
+    "",
+    `<b>Thời gian chờ:</b> ${formatResponseTime(ping.responseMs)}`,
+    `<b>Timeout cấu hình:</b> ${job.timeout_ms}ms`,
+    `<b>Thời điểm:</b> ${formatVietnamTime(Date.now(), timezone)}`,
+  ].join("\n");
+}
+
+export function slowMessage(job: JobRow, ping: PingResult, timezone: string): string {
+  return [
+    "🐢 <b>PHẢN HỒI CHẬM</b>",
+    "",
+    jobHeader(job),
+    "",
+    `<b>HTTP:</b> ${ping.statusCode ?? "—"}`,
+    `<b>Thời gian phản hồi:</b> ${formatResponseTime(ping.responseMs)}`,
+    `<b>Ngưỡng:</b> ${job.slow_threshold_ms ?? 5_000}ms`,
+    `<b>Thời điểm:</b> ${formatVietnamTime(Date.now(), timezone)}`,
+  ].join("\n");
+}
+
+export function repeatMessage(
+  job: JobRow,
+  ping: PingResult,
+  downDurationMs: number | null,
+  timezone: string,
+): string {
+  return [
+    "🔁 <b>SỰ CỐ CHƯA KHẮC PHỤC</b>",
+    "",
+    jobHeader(job),
+    "",
+    `<b>Lỗi:</b> ${escapeHtml(ping.error ?? (ping.statusCode ? `HTTP ${ping.statusCode}` : "Không có phản hồi"))}`,
+    `<b>Đã gián đoạn:</b> ${formatDuration(downDurationMs ?? 0)}`,
+    `<b>Thời điểm:</b> ${formatVietnamTime(Date.now(), timezone)}`,
+  ].join("\n");
+}
+
+export function expiredMessage(job: JobRow, timezone: string): string {
+  return [
+    "⌛ <b>JOB ĐÃ HẾT HẠN</b>",
+    "",
+    jobHeader(job),
+    "",
+    `<b>Hết hạn:</b> ${formatVietnamTime(job.schedule_end_at ?? Date.now(), timezone)}`,
+    "<b>Trạng thái:</b> đã tự động tắt",
+  ].join("\n");
+}
+
+export function alertMessage(
+  kind: AlertKind,
+  job: JobRow,
+  ping: PingResult,
+  downDurationMs: number | null,
+  timezone: string,
+): string {
+  switch (kind) {
+    case "auth":
+      return authErrorMessage(job, ping, timezone);
+    case "timeout":
+      return timeoutMessage(job, ping, timezone);
+    case "slow":
+      return slowMessage(job, ping, timezone);
+    case "repeat":
+      return repeatMessage(job, ping, downDurationMs, timezone);
+    case "expired":
+      return expiredMessage(job, timezone);
+    case "recovery":
+      return recoveryMessage(job, ping, downDurationMs, timezone);
+    case "offline":
+    default:
+      return offlineMessage(job, ping, timezone);
+  }
 }
 
 export function recoveryMessage(
@@ -112,6 +204,7 @@ export function lifecycleMessage(
     enabled: { icon: "▶️", title: "JOB ĐÃ BẬT" },
     disabled: { icon: "⏸️", title: "JOB ĐÃ TẮT" },
     deleted: { icon: "🗑️", title: "JOB ĐÃ XÓA" },
+    expired: { icon: "⌛", title: "JOB ĐÃ HẾT HẠN" },
   };
   const selected = meta[event];
   return [
